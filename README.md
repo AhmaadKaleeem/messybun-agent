@@ -28,9 +28,9 @@ A local Windows desktop workspace for Codex and Claude Code on your own project 
 
 ## Safety
 
-- Sign in happens on the provider's own page. Messy Bun does not read or store passwords or tokens.
+- Sign in happens on the provider's own page, through the provider's own program. Messy Bun does not read or store passwords or tokens.
 - Codex and Claude run read only. A change they propose is written only after you press Keep, with a checkpoint saved first.
-- The app refuses to run with an API key or endpoint override set, so your subscription is used.
+- Claude Code signs in the way you set it up. When that is a paid API key, the Accounts page says so and use is billed to your key. Codex needs your own subscription.
 - Read-only limits come from the providers' own tool restrictions. They have not been tested against a hostile prompt.
 - Nothing is pushed or published for you.
 

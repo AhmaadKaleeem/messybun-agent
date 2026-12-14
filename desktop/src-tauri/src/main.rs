@@ -139,14 +139,9 @@ async fn account_status(
         }
         Provider::Claude => {
             let executable = discovery::find(Tool::Claude).map_err(text)?;
-            if claude::signed_in(&executable, home.as_deref())
+            claude::sign_in_state(&executable, home.as_deref())
                 .await
                 .map_err(text)?
-            {
-                "signed in"
-            } else {
-                "signed out"
-            }
         }
     };
     Ok(status.to_owned())
@@ -204,7 +199,8 @@ async fn sign_in(
     let run = async {
         match provider {
             Provider::Codex => codex::sign_in(&executable, home.as_deref(), open).await,
-            Provider::Claude => claude::sign_in(&executable, home.as_deref(), open).await,
+            // Claude Code opens its own page.
+            Provider::Claude => claude::sign_in(&executable, home.as_deref()).await,
         }
     };
     tokio::select! {

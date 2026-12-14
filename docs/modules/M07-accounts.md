@@ -20,14 +20,23 @@ Live: two signed-in accounts answer in turn without sharing sign in or history. 
 Manual. Automatic switching stays disabled.
 
 ## Sign in inside the app (2026-12-15)
-No command window opens. The app asks the provider's own program for its sign in page, opens that page in the person's browser and waits. The password is typed on the provider's page. The provider's program stores the credentials in the account's own folder.
+No command window opens. The provider's own program does the sign in and stores the credentials in the account's own folder. The password is typed on the provider's page.
 
-- Codex: App Server `account/login/start`, then `account/login/completed`. Documented in the protocol schema of the installed version.
-- Claude Code: stream-json control requests `claude_authenticate` and `claude_oauth_wait_for_completion`. Anthropic's editor extension uses them. They are not a documented interface and can change with an update.
-- Only https pages on `auth.openai.com`, `claude.com` and `claude.ai` are opened.
+- Codex: App Server `account/login/start`, then `account/login/completed`. The app opens the page, only on `https://auth.openai.com`.
+- Claude Code: `claude auth login`, the published command, run with no window. Claude Code opens Anthropic's page itself. The app reads no address, code or token from it. If no page opens, the person runs the same command in a terminal.
 - One sign in at a time. Cancel, or ten minutes, ends the provider process.
 - Codex waits on port 1455 and cancels a sign in already waiting there.
 
-Evidence: `tests/sign_in.rs` (fixtures), `tests/live_sign_in.rs` (Claude Code reached its sign in page with an empty profile). Codex start and cancel were probed live with an empty profile. No sign in has been completed through the new view.
+## Anthropic's terms (checked 2026-12-15)
+Source: https://code.claude.com/docs/en/legal-and-compliance
 
-Open before a public release: Anthropic restricts third party products from offering Claude sign in without approval.
+| Condition | State |
+|---|---|
+| Claude Code unmodified and installed as published | Met. Installed by the person or through winget |
+| No built in authentication method removed or restricted | The app no longer refuses API keys or cloud providers. One gap: read-only turns use `--restricted`, which ignores settings files, so an `apiKeyHelper` or key set only there is not used |
+| Each person signs in with their own account and is billed directly | Met |
+| No collecting or passing on Claude.ai credentials | Met. Sign in completes in Anthropic's own flow |
+| No Claude or Anthropic names or logos as our own | Met |
+| Agreeing to the Commercial Terms to run Claude Code in a product | **Open. The owner must do this before a public release** |
+
+Evidence: `tests/sign_in.rs` (fixtures), `tests/live_sign_in.rs` (`claude auth login` waits with an empty profile). Codex start and cancel were probed live with an empty profile. No sign in has been completed through the new view.

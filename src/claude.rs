@@ -1,13 +1,14 @@
 //! Claude Code print mode, one read-only turn per process.
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
-use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, sign_in_page, step};
-use crate::process::{Spec, redact, start};
+use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, step};
+use crate::process::{Spec, error_tail, start};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
 /// and confines file tools to the working directory.
@@ -40,14 +41,6 @@ const CONTROL_ARGS: &[&str] = &[
     "--no-session-persistence",
 ];
 
-const OVERRIDES: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-];
-
 fn spec(executable: &Path, home: Option<&Path>, cwd: &Path) -> Spec {
     let spec = Spec::new(executable, cwd);
     match home {
@@ -56,8 +49,8 @@ fn spec(executable: &Path, home: Option<&Path>, cwd: &Path) -> Spec {
     }
 }
 
-/// Whether the profile has a native Claude sign-in.
-pub async fn signed_in(executable: &Path, home: Option<&Path>) -> io::Result<bool> {
+/// How the profile is signed in: "signed in", "API key" or "signed out".
+pub async fn sign_in_state(executable: &Path, home: Option<&Path>) -> io::Result<&'static str> {
     let spec = spec(executable, home, &std::env::temp_dir()).args(["auth", "status"]);
     let mut run = start(&spec)?;
     drop(run.stdin()?);
@@ -71,25 +64,27 @@ pub async fn signed_in(executable: &Path, home: Option<&Path>) -> io::Result<boo
     .await?;
     let status: Value = serde_json::from_slice(&reply)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Invalid Claude status response"))?;
-    Ok(status["loggedIn"] == true)
+    Ok(state_label(&status))
 }
 
-/// An override would answer for some other account or endpoint than the profile's own.
-fn refuse_overrides() -> io::Result<()> {
-    if OVERRIDES
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-    {
-        return Err(io::Error::other(
-            "Claude API or endpoint override is set. Native subscription required.",
-        ));
+/// Claude Code decides which of its sign-in methods it uses. The app only says when it is billed by use.
+pub fn state_label(status: &Value) -> &'static str {
+    if status["loggedIn"] != true {
+        return "signed out";
     }
-    Ok(())
+    let billed_by_use = status["apiKeySource"].is_string()
+        || status["apiProvider"]
+            .as_str()
+            .is_some_and(|provider| provider != "firstParty");
+    if billed_by_use {
+        "API key"
+    } else {
+        "signed in"
+    }
 }
 
 /// The plan, models and usage windows of a profile. No prompt is sent, so no model turn is used.
 pub async fn overview(executable: &Path, home: Option<&Path>) -> io::Result<Value> {
-    refuse_overrides()?;
     let spec = spec(executable, home, &std::env::temp_dir()).args(CONTROL_ARGS);
     let mut run = start(&spec)?;
     let mut input = run.stdin()?;
@@ -112,73 +107,46 @@ pub async fn overview(executable: &Path, home: Option<&Path>) -> io::Result<Valu
     .await
 }
 
-/// Claude Code's own sign-in. `open` gets the page to show; Claude Code keeps the credentials.
-pub async fn sign_in(
-    executable: &Path,
-    home: Option<&Path>,
-    open: impl FnOnce(&str),
-) -> io::Result<()> {
-    let spec = spec(executable, home, &std::env::temp_dir()).args(CONTROL_ARGS);
-    let mut run = start(&spec)?;
-    let input = run.stdin()?;
-    let output = run.stdout()?;
-    let exchange = sign_in_exchange(output, input, open);
-    run.finish("Claude sign in", Some(SIGN_IN_LIMIT), exchange)
+/// `claude auth login` as Anthropic publishes it. Claude Code opens the page itself and keeps
+/// the credentials; what it prints is not read. It runs outside a job object so that a browser
+/// it has to start stays open afterwards.
+pub async fn sign_in(executable: &Path, home: Option<&Path>) -> io::Result<()> {
+    let spec = spec(executable, home, &std::env::temp_dir());
+    let mut command = tokio::process::Command::new(&spec.program);
+    command
+        .args(["auth", "login"])
+        .current_dir(&spec.cwd)
+        .envs(spec.env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = command.spawn()?;
+    // Held open: the command also waits at a prompt, and a closed input would end it.
+    let _input = child.stdin.take();
+    let errors = child
+        .stderr
+        .take()
+        .map(|errors| tokio::spawn(error_tail(errors)));
+    let status = tokio::time::timeout(SIGN_IN_LIMIT, child.wait())
         .await
-}
-
-/// The requests Anthropic's own editor extension uses. They are not a documented interface.
-pub async fn sign_in_exchange(
-    input: impl AsyncBufRead + Unpin,
-    mut output: impl AsyncWrite + Unpin,
-    open: impl FnOnce(&str),
-) -> io::Result<()> {
-    let ask = |id: &str, request: Value| {
-        format!(
-            "{}\n",
-            json!({"type":"control_request","request_id":id,"request":request})
-        )
-    };
-    let start = json!({"subtype":"claude_authenticate","loginWithClaudeAi":true});
-    output.write_all(ask("start", start).as_bytes()).await?;
-    let mut open = Some(open);
-    let mut lines = input.take(1024 * 1024).lines();
-    while let Some(line) = lines.next_line().await? {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if message["type"] != "control_response" {
-            continue;
-        }
-        let reply = &message["response"];
-        if reply["subtype"] != "success" {
-            let reason = reply["error"].as_str().unwrap_or_default();
-            return Err(io::Error::other(format!(
-                "Claude Code did not sign in. {}",
-                redact(reason)
-            )));
-        }
-        match reply["request_id"].as_str() {
-            Some("start") => {
-                let url = reply["response"]["automaticUrl"]
-                    .as_str()
-                    .filter(|url| sign_in_page(url))
-                    .ok_or_else(|| io::Error::other("Claude Code did not give a sign in page."))?;
-                if let Some(open) = open.take() {
-                    open(url);
-                }
-                let wait = json!({"subtype":"claude_oauth_wait_for_completion"});
-                output.write_all(ask("wait", wait).as_bytes()).await?;
-            }
-            // The reply names the account; it is not kept.
-            Some("wait") => return Ok(()),
-            _ => {}
-        }
+        .map_err(|_| io::Error::new(ErrorKind::TimedOut, "Claude sign in timed out"))??;
+    if status.success() {
+        return Ok(());
     }
-    Err(io::Error::new(
-        ErrorKind::UnexpectedEof,
-        "Claude Code closed before the sign in finished.",
-    ))
+    let detail = match errors {
+        Some(errors) => tokio::time::timeout(Duration::from_secs(1), errors)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    Err(io::Error::other(format!(
+        "Claude Code did not sign in. {detail}"
+    )))
 }
 
 /// Reads the two replies. Whatever is missing stays empty: nothing is estimated.
@@ -247,7 +215,6 @@ pub async fn inspect(
     if prompt.trim().is_empty() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Prompt is empty"));
     }
-    refuse_overrides()?;
     let mut spec = spec(executable, home, workspace).args(READ_ONLY_ARGS.iter().copied());
     if let Some(model) = &options.model {
         spec = spec.args(["--model", model]);

@@ -19,12 +19,11 @@ pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a person has to finish signing in on the provider's page.
 pub(crate) const SIGN_IN_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// The address comes from a child process or the interface, so only the providers' own pages pass.
+/// The address comes from a child process or the interface, so only OpenAI's own page passes.
 pub fn sign_in_page(url: &str) -> bool {
-    const HOSTS: &[&str] = &["auth.openai.com", "claude.com", "claude.ai"];
     url.strip_prefix("https://")
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(host, _)| HOSTS.contains(&host))
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|host| host == "auth.openai.com")
         && url.chars().all(|c| c.is_ascii_graphic() && c != '"')
 }
 

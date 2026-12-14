@@ -33,7 +33,8 @@ async fn a_question_its_steps_a_follow_up_after_restart_and_stop() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("menu.txt"), "The soup of the day is leek.\n").unwrap();
     let claude_exe = discovery::find(Tool::Claude).unwrap();
-    assert!(claude::signed_in(&claude_exe, None).await.unwrap());
+    let state = claude::sign_in_state(&claude_exe, None).await.unwrap();
+    assert_eq!(state, "signed in");
     let database = root.join("live.db");
     let run = |id: &'static str| NewRun {
         id,

@@ -27,15 +27,14 @@ async fn codex_gives_a_page_and_stops() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// Set BROWSER=where.exe first, so that no tab opens.
 #[tokio::test]
 #[ignore = "runs the installed Claude Code"]
-async fn claude_gives_a_page_and_stops() {
+async fn claude_waits_for_the_person() {
     let executable = discovery::find(Tool::Claude).unwrap();
     let home = empty("claude");
-    let mut page = String::new();
-    let run = claude::sign_in(&executable, Some(&home), |url| page = url.to_owned());
+    let run = claude::sign_in(&executable, Some(&home));
     let ended = tokio::time::timeout(Duration::from_secs(20), run).await;
     assert!(ended.is_err(), "ended early: {ended:?}");
-    assert!(codex::sign_in_page(&page), "no page");
     let _ = std::fs::remove_dir_all(home);
 }
