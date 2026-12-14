@@ -39,9 +39,12 @@ export function useSignIn<A extends Account>({ name, copy, onDone }: {
         {now.error ? <p className="error" role="alert">{now.error}</p> : (
           <p role="status">{now.url || now.account.provider === "claude" ? "Finish signing in on the page in your browser. This closes by itself." : "Getting the sign in page…"}</p>
         )}
-        <p className="quiet">Your password goes on their page, not into Messy Bun.</p>
+        <p className="quiet">You type your password on their page. Messy Bun never sees it.</p>
         {now.account.provider === "claude" && (
-          <p className="quiet">If no page opened, run claude auth login in a terminal. For an API key or another sign in method, set it up in Claude Code and Messy Bun will use it.</p>
+          <>
+            <p className="quiet">Page did not open? Open a terminal, type <code>claude auth login</code> and press Enter.</p>
+            <p className="quiet">Using an API key or a work account? Set it up in Claude Code and Messy Bun will use it.</p>
+          </>
         )}
         {now.url && (
           <div className="again">

@@ -6,19 +6,19 @@ A local Windows desktop workspace for Codex and Claude Code on your own project 
 
 ## What works today
 
-| Capability | State |
+| Feature | Where it stands |
 |---|---|
-| Read-only questions with Claude Code and Codex, streamed, with Stop | Tried against signed-in accounts |
-| Proposed changes with Keep and Undo | Tested with stand-in data |
-| Version history (checkpoints) with compare and restore | Tested on real folders |
-| Local commits, history, differences and putting a file back | Tested on real folders, not yet used in the app window |
-| Projects, project instructions, chats, search | Tested with stand-in data |
-| Several accounts per service | Tested with stand-in data |
-| Sign in from inside the app | Reaches the provider's page. A full sign in has not been tried yet |
-| Usage limits and model list | Claude checked live (limits are not always reported). Codex model list checked live, Codex usage tested with stand-in data |
+| Ask Claude Code or Codex about your project, watch the answer arrive, stop it any time | Works with real accounts |
+| Keep or undo each suggested change | Tested with sample data |
+| Version history with compare and restore | Tested on real folders |
+| Save and browse your work with local Git, and put a file back | Tested on real folders, not yet tried in the app window |
+| Projects, project instructions, chats and search | Tested with sample data |
+| More than one account per service | Tested with sample data |
+| Sign in from inside the app | Built. A full sign in has not been tried yet |
+| Usage limits and model list | Claude Code shows both on a real account. The Codex model list works, Codex limits are tested with sample data |
 | Install button for a missing tool | Built, not run to the end |
-| Switching between Claude and Codex in one chat | Live check not finished |
-| Running project commands, file edits by the tools, terminal, attachments, remote access | Not built |
+| Switching between Claude Code and Codex in one chat | Not fully tested yet |
+| Running commands, direct file edits by the tools, terminal, attachments, remote access | Not built yet |
 
 ## What you need
 
@@ -28,10 +28,10 @@ A local Windows desktop workspace for Codex and Claude Code on your own project 
 
 ## Safety
 
-- Sign in happens on the provider's own page, through the provider's own program. Messy Bun does not read or store passwords or tokens.
-- Codex and Claude run read only. A change they propose is written only after you press Keep, with a checkpoint saved first.
-- Claude Code signs in the way you set it up. When that is a paid API key, the Accounts page says so and use is billed to your key. Codex needs your own subscription.
-- Read-only limits come from the providers' own tool restrictions. They have not been tested against a hostile prompt.
+- You sign in on the provider's own page. Messy Bun never sees or stores your password.
+- Codex and Claude Code can only read your files. A change they suggest is written only after you press Keep, and a restore point is saved first.
+- If Claude Code is set up with a paid API key, the Accounts page tells you and you pay for each use. Codex needs your own subscription.
+- The read only limit relies on each tool's own restrictions. It has not been tested against hostile instructions.
 - Nothing is pushed or published for you.
 
 ## Reused code

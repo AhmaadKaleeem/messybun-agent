@@ -31,7 +31,7 @@ const INSTALL_URL: Record<Provider, string> = { claude: "https://code.claude.com
 type AccountState = "checking" | "in" | "out" | "apikey" | "unknown" | "error" | "missing";
 type Accounts = Record<string, { state: AccountState; message?: string }>;
 const STATE_TEXT: Record<AccountState, string> = {
-  checking: "Checking…", in: "Signed in", out: "Not signed in", apikey: "Signed in with a paid API key",
+  checking: "Checking…", in: "Signed in", out: "Not signed in", apikey: "Signed in. You pay for each use",
   unknown: "Could not tell. Try signing in again.", error: "Could not check just now.", missing: "Not installed on this computer",
 };
 const FALLBACK_ACCOUNTS: Account[] = [
@@ -211,7 +211,7 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
   return (
     <div className="page">
       <div className="head"><h1 tabIndex={-1}>Accounts</h1><button type="button" className="btn" onClick={onClose}>Back to chat</button></div>
-      <p className="quiet">Sign in with your own Codex or Claude account. Your password goes on their page, not into Messy Bun.</p>
+      <p className="quiet">Sign in with your own Codex or Claude account. You type your password on their page, and Messy Bun never sees it.</p>
       <ul className="rows">
         {accounts.map((account) => {
           const key = accountKey(account);
@@ -260,7 +260,7 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
               {state === "in" && (
                 <ul className="limits">
                   {overviews[accountKey(account)] === undefined ? <li>Checking limits…</li>
-                    : !overviews[accountKey(account)]?.limits.length ? <li>Limits unknown</li>
+                    : !overviews[accountKey(account)]?.limits.length ? <li>Usage limits are not available right now</li>
                     : <>
                       {overviews[accountKey(account)]!.plan && <li className="plan">{overviews[accountKey(account)]!.plan} plan</li>}
                       {overviews[accountKey(account)]!.limits.map((limit, index) => <li key={index}><LimitBar {...limit} /></li>)}
