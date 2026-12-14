@@ -333,3 +333,5 @@ h1[tabindex="-1"]:focus { outline: 0; }
 .commits .file { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .commits .file > span { flex: 1; min-width: 0; font: 14px/1.4 var(--serif); }
 .commits .diff { width: 100%; max-height: 240px; overflow: auto; line-height: 20px; }
+
+.signin .again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

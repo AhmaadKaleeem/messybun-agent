@@ -16,6 +16,7 @@ The core is Rust. The desktop app is Tauri 2 with React and TypeScript.
 | Local commits, history, differences and putting a file back | Tested with real Git, not yet used in the app window |
 | Projects, project instructions, chats, search | Tested with stand-in data |
 | Several accounts per service | Tested with stand-in data |
+| Sign in from inside the app | Reaches the provider's page. A full sign in has not been tried yet |
 | Usage limits and model list | Claude checked live (limits are not always reported). Codex model list checked live, Codex usage tested with stand-in data |
 | Install button for a missing tool (through winget) | Built, not run to the end |
 | Switching between Claude and Codex in one chat | Live check not finished |

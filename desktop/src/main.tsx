@@ -11,6 +11,7 @@ import { blocks, linksAsText, type Block } from "./markdown";
 import "./workspace.css";
 import { History } from "./history";
 import { Commits } from "./commits";
+import { useSignIn } from "./signin";
 
 type Project = { path: string; instructions: string };
 type Model = { id: string; name: string; efforts: string[] };
@@ -516,16 +517,11 @@ function Workspace() {
     setStates((known) => ({ ...known, [key]: { state } }));
     if (state === "in") loadOverview(a.provider, a.name);
   }
-  async function signIn(a: Account) {
-    const say = (state: AccountState, message: string) => setStates((known) => ({ ...known, [accountKey(a)]: { state, message } }));
-    try {
-      await invoke("sign_in", { provider: a.provider, account: a.name });
-      say("unknown", "A window opened for you to sign in. Finish there and come back.");
-    } catch (reason) {
-      if (trouble(String(reason)) === "missing") void checkAccount(a);
-      else say("error", `The sign in window did not open. ${String(reason)}`);
-    }
-  }
+  const signing = useSignIn<Account>({
+    name: (a) => (nameOf(a.provider, a.name) === "Main" ? PROVIDER_NAME[a.provider] : `${PROVIDER_NAME[a.provider]}, ${nameOf(a.provider, a.name)}`),
+    copy: (url) => <CopyButton text={url} label="Copy link" />,
+    onDone: (a) => void checkAccount(a),
+  });
   const lookingAtAccounts = starting || view === "accounts" || !!accountProblem;
   useEffect(() => {
     if (!lookingAtAccounts) return;
@@ -950,7 +946,7 @@ function Workspace() {
         {view === "accounts" ? (
           <AccountsView accounts={accounts} states={states} overviews={overviews} draft={draft} setDraft={setDraft} onClose={closeAccounts}
             nameOf={nameOf} onRename={(key, name) => setNames((known) => ({ ...known, [key]: name }))}
-            onCheck={(a) => void checkAccount(a)} onSignIn={(a) => void signIn(a)}
+            onCheck={(a) => void checkAccount(a)} onSignIn={signing.start}
             onAdded={async (key) => { await refreshAccounts(); openAccounts(key); }}
             onRemoved={async (key) => { setNames(({ [key]: _gone, ...rest }) => rest); await refreshAccounts(); }} />
         ) : (
@@ -1063,7 +1059,7 @@ function Workspace() {
                 {accountProblem && (
                   <ul className="fix">
                     <li>
-                      <button type="button" className="btn" onClick={() => (stateOf(account) === "out" ? void signIn(account) : openAccounts(accountKey(account)))}>
+                      <button type="button" className="btn" onClick={() => (stateOf(account) === "out" ? signing.start(account) : openAccounts(accountKey(account)))}>
                         {stateOf(account) === "out" ? "Sign in" : "How to install"}
                       </button>
                     </li>
@@ -1084,6 +1080,7 @@ function Workspace() {
         )}
       </main>
 
+      {signing.dialog}
     </div>
   );
 }

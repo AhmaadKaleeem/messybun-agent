@@ -162,30 +162,55 @@ async fn runtime_version(provider: String) -> Result<String, String> {
     discovery::version(&executable).await.map_err(text)
 }
 
-/// Opens the provider's own sign-in in a visible window. The app never sees the credentials.
+/// Shows a provider sign-in page in the person's own browser. No shell reads the address.
 #[tauri::command]
-fn sign_in(app: AppHandle, provider: String, account: String) -> Result<(), String> {
-    let (provider, home) = profile(&app, &provider, &account)?;
-    let (executable, variable, args): (PathBuf, &str, &[&str]) = match provider {
-        Provider::Codex => (
-            discovery::find(Tool::Codex).map_err(text)?,
-            "CODEX_HOME",
-            &["login"],
-        ),
-        Provider::Claude => (
-            discovery::find(Tool::Claude).map_err(text)?,
-            "CLAUDE_CONFIG_DIR",
-            &["auth", "login"],
-        ),
-    };
-    let mut command = std::process::Command::new(executable);
-    command.args(args);
-    if let Some(home) = home {
-        command.env(variable, home);
+fn open_sign_in(url: String) -> Result<(), String> {
+    if !codex::sign_in_page(&url) {
+        return Err("That is not a sign in page.".to_owned());
     }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x10); // CREATE_NEW_CONSOLE
-    command.spawn().map(|_| ()).map_err(text)
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .spawn()
+        .map(|_| ())
+        .map_err(text)
+}
+
+/// Runs the provider's own sign-in with no window of its own. The app never sees the credentials.
+/// One at a time: a new one, or `cancel_task("sign-in")`, ends the one before it.
+#[tauri::command]
+async fn sign_in(
+    app: AppHandle,
+    runs: State<'_, Runs>,
+    provider: String,
+    account: String,
+    page: Channel<String>,
+) -> Result<(), String> {
+    let (provider, home) = profile(&app, &provider, &account)?;
+    let tool = match provider {
+        Provider::Codex => Tool::Codex,
+        Provider::Claude => Tool::Claude,
+    };
+    let executable = discovery::find(tool).map_err(text)?;
+    let (cancel, cancelled) = oneshot::channel();
+    runs.0
+        .lock()
+        .map_err(|_| "Run state is unavailable.")?
+        .insert("sign-in".to_owned(), cancel);
+    let open = |url: &str| {
+        let _ = page.send(url.to_owned());
+        // The window offers the link too, so a browser that will not open is not fatal.
+        let _ = open_sign_in(url.to_owned());
+    };
+    let run = async {
+        match provider {
+            Provider::Codex => codex::sign_in(&executable, home.as_deref(), open).await,
+            Provider::Claude => claude::sign_in(&executable, home.as_deref(), open).await,
+        }
+    };
+    tokio::select! {
+        result = run => result.map_err(text),
+        _ = cancelled => Err("cancelled".to_owned()),
+    }
 }
 
 /// Runs the official winget package in a window the person can read and close.
@@ -741,6 +766,7 @@ fn main() {
             git_put_back,
             account_status,
             sign_in,
+            open_sign_in,
             install_tool,
             runtime_version,
             pick_folder,

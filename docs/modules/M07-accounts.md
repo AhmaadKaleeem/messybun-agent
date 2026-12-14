@@ -18,3 +18,16 @@ Live: two signed-in accounts answer in turn without sharing sign in or history. 
 
 ## Selection
 Manual. Automatic switching stays disabled.
+
+## Sign in inside the app (2026-12-15)
+No command window opens. The app asks the provider's own program for its sign in page, opens that page in the person's browser and waits. The password is typed on the provider's page. The provider's program stores the credentials in the account's own folder.
+
+- Codex: App Server `account/login/start`, then `account/login/completed`. Documented in the protocol schema of the installed version.
+- Claude Code: stream-json control requests `claude_authenticate` and `claude_oauth_wait_for_completion`. Anthropic's editor extension uses them. They are not a documented interface and can change with an update.
+- Only https pages on `auth.openai.com`, `claude.com` and `claude.ai` are opened.
+- One sign in at a time. Cancel, or ten minutes, ends the provider process.
+- Codex waits on port 1455 and cancels a sign in already waiting there.
+
+Evidence: `tests/sign_in.rs` (fixtures), `tests/live_sign_in.rs` (Claude Code reached its sign in page with an empty profile). Codex start and cancel were probed live with an empty profile. No sign in has been completed through the new view.
+
+Open before a public release: Anthropic restricts third party products from offering Claude sign in without approval.

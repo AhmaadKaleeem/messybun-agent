@@ -17,6 +17,7 @@ Statuses: Planned, Implemented, Fixture-tested, Live-qualified, Accepted, Blocke
 | Install a missing provider tool | Implemented | Accounts asks first, then runs the official winget package in a visible window. Screen checked with a mocked backend; a real install through the button not run. [Spec](modules/M32-discovery.md). |
 | Claude Code read-only run | Live-qualified in core; model and effort passed model only | `tests/claude_stream.rs`, `tests/live_claude.rs` (2026-12-14: question, resume, stop, model haiku). Not yet checked in the app window. |
 | Account profiles (Codex, Claude) | Fixture-tested | `tests/accounts.rs`. Two signed-in accounts never verified live. |
+| In-app sign in | Fixture-tested; page reached live | No command window. `tests/sign_in.rs`, `tests/live_sign_in.rs`. A sign in has not been completed through it. [Spec](modules/M07-accounts.md). |
 | Cancel a run | Verified in desktop | Live adapter tests passed with both providers. Codex Stop was observed in native Tauri and its processes exited. The owner confirmed Claude Code Stop in the app. |
 | M14 permissions and approvals | In progress | The prototype exercised the approval ledger. Codex read-only explicitly refuses escalation. Allow-once project execution, scope rules and workspace enforcement still need qualification. [Spec](modules/M14-permissions.md). |
 | Chats, follow-ups, search | Implemented | `src/tasks.check.ts`. The renderer keeps a conversation ID across provider choices, and the core constructs bounded context from stored records. |

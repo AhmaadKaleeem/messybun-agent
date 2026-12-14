@@ -4,10 +4,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::codex::{RUN_LIMIT, TurnOptions, Update, step};
-use crate::process::{Spec, start};
+use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, sign_in_page, step};
+use crate::process::{Spec, redact, start};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
 /// and confines file tools to the working directory.
@@ -23,6 +23,21 @@ const READ_ONLY_ARGS: &[&str] = &[
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
+];
+
+/// Control requests only. No prompt is sent, so no model turn is used.
+const CONTROL_ARGS: &[&str] = &[
+    "--print",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--strict-mcp-config",
+    "--tools",
+    "",
+    "--no-session-persistence",
 ];
 
 const OVERRIDES: &[&str] = &[
@@ -75,19 +90,7 @@ fn refuse_overrides() -> io::Result<()> {
 /// The plan, models and usage windows of a profile. No prompt is sent, so no model turn is used.
 pub async fn overview(executable: &Path, home: Option<&Path>) -> io::Result<Value> {
     refuse_overrides()?;
-    let spec = spec(executable, home, &std::env::temp_dir()).args([
-        "--print",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--restricted",
-        "--strict-mcp-config",
-        "--tools",
-        "",
-        "--no-session-persistence",
-    ]);
+    let spec = spec(executable, home, &std::env::temp_dir()).args(CONTROL_ARGS);
     let mut run = start(&spec)?;
     let mut input = run.stdin()?;
     let output = run.stdout()?;
@@ -107,6 +110,75 @@ pub async fn overview(executable: &Path, home: Option<&Path>) -> io::Result<Valu
         },
     )
     .await
+}
+
+/// Claude Code's own sign-in. `open` gets the page to show; Claude Code keeps the credentials.
+pub async fn sign_in(
+    executable: &Path,
+    home: Option<&Path>,
+    open: impl FnOnce(&str),
+) -> io::Result<()> {
+    let spec = spec(executable, home, &std::env::temp_dir()).args(CONTROL_ARGS);
+    let mut run = start(&spec)?;
+    let input = run.stdin()?;
+    let output = run.stdout()?;
+    let exchange = sign_in_exchange(output, input, open);
+    run.finish("Claude sign in", Some(SIGN_IN_LIMIT), exchange)
+        .await
+}
+
+/// The requests Anthropic's own editor extension uses. They are not a documented interface.
+pub async fn sign_in_exchange(
+    input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    open: impl FnOnce(&str),
+) -> io::Result<()> {
+    let ask = |id: &str, request: Value| {
+        format!(
+            "{}\n",
+            json!({"type":"control_request","request_id":id,"request":request})
+        )
+    };
+    let start = json!({"subtype":"claude_authenticate","loginWithClaudeAi":true});
+    output.write_all(ask("start", start).as_bytes()).await?;
+    let mut open = Some(open);
+    let mut lines = input.take(1024 * 1024).lines();
+    while let Some(line) = lines.next_line().await? {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message["type"] != "control_response" {
+            continue;
+        }
+        let reply = &message["response"];
+        if reply["subtype"] != "success" {
+            let reason = reply["error"].as_str().unwrap_or_default();
+            return Err(io::Error::other(format!(
+                "Claude Code did not sign in. {}",
+                redact(reason)
+            )));
+        }
+        match reply["request_id"].as_str() {
+            Some("start") => {
+                let url = reply["response"]["automaticUrl"]
+                    .as_str()
+                    .filter(|url| sign_in_page(url))
+                    .ok_or_else(|| io::Error::other("Claude Code did not give a sign in page."))?;
+                if let Some(open) = open.take() {
+                    open(url);
+                }
+                let wait = json!({"subtype":"claude_oauth_wait_for_completion"});
+                output.write_all(ask("wait", wait).as_bytes()).await?;
+            }
+            // The reply names the account; it is not kept.
+            Some("wait") => return Ok(()),
+            _ => {}
+        }
+    }
+    Err(io::Error::new(
+        ErrorKind::UnexpectedEof,
+        "Claude Code closed before the sign in finished.",
+    ))
 }
 
 /// Reads the two replies. Whatever is missing stays empty: nothing is estimated.

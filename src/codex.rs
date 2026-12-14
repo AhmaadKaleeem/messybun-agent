@@ -16,6 +16,73 @@ use crate::process::{Spec, Supervised, redact, start};
 /// Long work is normal; the person stops it sooner with Stop.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 
+/// How long a person has to finish signing in on the provider's page.
+pub(crate) const SIGN_IN_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// The address comes from a child process or the interface, so only the providers' own pages pass.
+pub fn sign_in_page(url: &str) -> bool {
+    const HOSTS: &[&str] = &["auth.openai.com", "claude.com", "claude.ai"];
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(host, _)| HOSTS.contains(&host))
+        && url.chars().all(|c| c.is_ascii_graphic() && c != '"')
+}
+
+/// Codex's own sign-in. `open` gets the page to show; Codex keeps the credentials.
+pub async fn sign_in(
+    executable: &Path,
+    home: Option<&Path>,
+    open: impl FnOnce(&str),
+) -> io::Result<()> {
+    let (run, input, output) = launch(executable, &std::env::temp_dir(), home)?;
+    let exchange = sign_in_exchange(input, output, open);
+    run.finish("Codex sign in", Some(SIGN_IN_LIMIT), exchange)
+        .await
+}
+
+pub async fn sign_in_exchange(
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    open: impl FnOnce(&str),
+) -> io::Result<()> {
+    send(&mut output, json!({
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "messy_bun", "title": "Messy Bun Agent", "version": env!("CARGO_PKG_VERSION") }
+        }
+    })).await?;
+    receive(&mut input, 1, |_| Ok(())).await?;
+    send(&mut output, json!({ "method": "initialized" })).await?;
+    send(
+        &mut output,
+        json!({ "id": 2, "method": "account/login/start", "params": { "type": "chatgpt" } }),
+    )
+    .await?;
+    let started = receive(&mut input, 2, |_| Ok(())).await?;
+    let url = started["authUrl"]
+        .as_str()
+        .filter(|url| sign_in_page(url))
+        .ok_or_else(|| io::Error::other("Codex did not give a sign in page."))?;
+    open(url);
+    loop {
+        let message = read_message(&mut input).await?;
+        if message["method"] != "account/login/completed"
+            || message["params"]["loginId"] != started["loginId"]
+        {
+            continue;
+        }
+        if message["params"]["success"] == true {
+            return Ok(());
+        }
+        let reason = message["params"]["error"].as_str().unwrap_or_default();
+        return Err(io::Error::other(format!(
+            "Codex did not sign in. {}",
+            redact(reason)
+        )));
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum AccountReadiness {
     NativeSubscription,
