@@ -1,0 +1,492 @@
+// Adapted from Happier's Codex App Server client and the Messy Bun prototype.
+// See THIRD_PARTY.md and licenses/happier-MIT.txt.
+use std::collections::HashSet;
+use std::io::{self, ErrorKind};
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
+use tokio::process::{ChildStdin, ChildStdout};
+
+use crate::process::{Spec, Supervised, redact, start};
+
+/// Long work is normal; the person stops it sooner with Stop.
+pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccountReadiness {
+    NativeSubscription,
+    PaidApiKey,
+    SignedOut,
+    Unknown,
+}
+
+impl AccountReadiness {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::NativeSubscription => "native subscription",
+            Self::PaidApiKey => "API key",
+            Self::SignedOut => "signed out",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+pub async fn probe(
+    executable: &Path,
+    workspace: &Path,
+    home: Option<&Path>,
+) -> io::Result<AccountReadiness> {
+    let (run, input, output) = launch(executable, workspace, home)?;
+    let limit = Some(Duration::from_secs(15));
+    run.finish("Codex readiness check", limit, read_account(input, output))
+        .await
+}
+
+/// Models the signed-in account can use, with the effort levels each accepts.
+pub async fn models(
+    executable: &Path,
+    workspace: &Path,
+    home: Option<&Path>,
+) -> io::Result<Vec<Value>> {
+    let (run, input, output) = launch(executable, workspace, home)?;
+    let limit = Some(Duration::from_secs(20));
+    run.finish("Codex model list", limit, list_models(input, output))
+        .await
+}
+
+pub async fn usage(executable: &Path, workspace: &Path, home: Option<&Path>) -> io::Result<Value> {
+    let (run, input, output) = launch(executable, workspace, home)?;
+    run.finish(
+        "Codex usage",
+        Some(Duration::from_secs(20)),
+        read_usage(input, output),
+    )
+    .await
+}
+
+pub async fn read_usage(
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> io::Result<Value> {
+    if initialize_and_read_account(&mut input, &mut output).await?
+        != AccountReadiness::NativeSubscription
+    {
+        return Ok(json!({ "plan": null, "models": [], "limits": [] }));
+    }
+    send(
+        &mut output,
+        json!({"id":3,"method":"account/rateLimits/read"}),
+    )
+    .await?;
+    let reply = receive(&mut input, 3, |_| Ok(())).await?;
+    let usage = reply["rateLimitsByLimitId"]
+        .get("codex")
+        .filter(|value| value.is_object())
+        .unwrap_or(&reply["rateLimits"]);
+    let limits: Vec<_> = [
+        ("primary", "Primary limit"),
+        ("secondary", "Secondary limit"),
+    ]
+    .into_iter()
+    .filter_map(|(key, fallback)| {
+        let window = &usage[key];
+        let used = window["usedPercent"].as_u64().filter(|used| *used <= 100)?;
+        let label = match window["windowDurationMins"].as_u64() {
+            Some(300) => "5 hour".to_owned(),
+            Some(10080) => "Weekly".to_owned(),
+            Some(mins) if mins > 0 => format!("{mins} minute"),
+            _ => fallback.to_owned(),
+        };
+        let resets = window["resetsAt"]
+            .as_i64()
+            .filter(|seconds| (1..=8_640_000_000_000).contains(seconds))
+            .map(|seconds| seconds * 1000);
+        Some(json!({ "label": label, "used": used, "resets": resets }))
+    })
+    .collect();
+    Ok(json!({ "plan": null, "models": [], "limits": limits }))
+}
+
+pub async fn list_models(
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> io::Result<Vec<Value>> {
+    initialize_and_read_account(&mut input, &mut output).await?;
+    send(
+        &mut output,
+        json!({ "id": 3, "method": "model/list", "params": {} }),
+    )
+    .await?;
+    let result = receive(&mut input, 3, |_| Ok(())).await?;
+    let entries = result["data"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("Codex did not return a model list"))?;
+    Ok(entries
+        .iter()
+        .filter(|entry| entry["hidden"] != true)
+        .filter_map(|entry| {
+            let id = entry["model"].as_str().or_else(|| entry["id"].as_str())?;
+            let efforts: Vec<&str> = entry["supportedReasoningEfforts"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item["reasoningEffort"].as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(json!({
+                "id": id,
+                "name": entry["displayName"].as_str().unwrap_or(id),
+                "efforts": efforts,
+            }))
+        })
+        .collect())
+}
+
+pub async fn inspect(
+    executable: &Path,
+    workspace: &Path,
+    home: Option<&Path>,
+    options: &TurnOptions,
+    prompt: &str,
+    on_update: impl FnMut(Update<'_>),
+) -> io::Result<String> {
+    for name in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
+        "CODEX_OPENAI_BASE_URL",
+    ] {
+        if std::env::var_os(name).is_some_and(|value| !value.is_empty()) {
+            return Err(io::Error::other(
+                "Codex API or endpoint override is set. Native subscription required.",
+            ));
+        }
+    }
+    let (run, input, output) = launch(executable, workspace, home)?;
+    let turn = run_read_only_turn(input, output, options, prompt, on_update);
+    run.finish("Codex run", Some(RUN_LIMIT), turn).await
+}
+
+/// `None` leaves the runtime default.
+#[derive(Debug, Default)]
+pub struct TurnOptions {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The provider's own session to continue. `None` starts a new one.
+    pub resume: Option<String>,
+}
+
+/// What a running turn reports as it goes.
+pub enum Update<'a> {
+    Text(&'a str),
+    /// One plain line about a file read, a search or a command.
+    Step(&'a str),
+    CommandResult {
+        status: &'a str,
+        exit_code: Option<i32>,
+    },
+}
+
+/// A step line is agent output: one line, bounded, without anything naming a credential.
+pub(crate) fn step(verb: &str, subject: &str) -> Option<String> {
+    let line = redact(subject.lines().next().unwrap_or_default());
+    let line: String = line.chars().filter(|c| !c.is_control()).take(160).collect();
+    (!line.is_empty()).then(|| format!("{verb} {line}"))
+}
+
+fn launch(
+    executable: &Path,
+    workspace: &Path,
+    home: Option<&Path>,
+) -> io::Result<(Supervised, BufReader<ChildStdout>, ChildStdin)> {
+    let mut spec = Spec::new(executable, workspace).args(["app-server"]);
+    if let Some(home) = home {
+        spec = spec.env("CODEX_HOME", home);
+    }
+    let mut run = start(&spec)?;
+    let input = run.stdout()?;
+    let output = run.stdin()?;
+    Ok((run, input, output))
+}
+
+pub async fn read_account(
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> io::Result<AccountReadiness> {
+    initialize_and_read_account(&mut input, &mut output).await
+}
+
+async fn initialize_and_read_account(
+    input: &mut (impl AsyncBufRead + Unpin),
+    output: &mut (impl AsyncWrite + Unpin),
+) -> io::Result<AccountReadiness> {
+    send(output, json!({
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "messy_bun", "title": "Messy Bun Agent", "version": env!("CARGO_PKG_VERSION") }
+        }
+    })).await?;
+    receive(input, 1, |_| Ok(())).await?;
+    send(output, json!({ "method": "initialized" })).await?;
+    send(
+        output,
+        json!({ "id": 2, "method": "account/read", "params": { "refreshToken": false } }),
+    )
+    .await?;
+
+    let result = receive(input, 2, |_| Ok(())).await?;
+    let readiness = match result.get("account") {
+        Some(Value::Null) => AccountReadiness::SignedOut,
+        Some(account) => match account["type"].as_str() {
+            Some("chatgpt") => AccountReadiness::NativeSubscription,
+            Some("apiKey") => AccountReadiness::PaidApiKey,
+            _ => AccountReadiness::Unknown,
+        },
+        None => AccountReadiness::Unknown,
+    };
+    Ok(readiness)
+}
+
+pub async fn run_read_only_turn(
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    options: &TurnOptions,
+    prompt: &str,
+    mut on_update: impl FnMut(Update<'_>),
+) -> io::Result<String> {
+    if prompt.trim().is_empty() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Inspection prompt is empty",
+        ));
+    }
+    if initialize_and_read_account(&mut input, &mut output).await?
+        != AccountReadiness::NativeSubscription
+    {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Codex native subscription required",
+        ));
+    }
+    // A resumed thread is held to the same read-only rules as a new one.
+    let mut params = json!({ "sandbox": "read-only", "approvalPolicy": "never" });
+    let method = match &options.resume {
+        Some(thread) => {
+            params["threadId"] = json!(thread);
+            "thread/resume"
+        }
+        None => "thread/start",
+    };
+    send(
+        &mut output,
+        json!({ "id": 3, "method": method, "params": params }),
+    )
+    .await?;
+    let thread = receive(&mut input, 3, |_| Ok(())).await?;
+    let thread_id = thread["thread"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| io::Error::other("Codex did not provide a thread ID"))?;
+    let mut turn = json!({
+        "id": 4, "method": "turn/start",
+        "params": {
+            "threadId": thread_id, "input": [{ "type": "text", "text": prompt, "text_elements": [] }],
+            "approvalPolicy": "never",
+            "sandboxPolicy": { "type": "readOnly", "networkAccess": false }
+        }
+    });
+    if let Some(model) = &options.model {
+        turn["params"]["model"] = json!(model);
+    }
+    if let Some(effort) = &options.effort {
+        turn["params"]["effort"] = json!(effort);
+    }
+    send(&mut output, turn).await?;
+
+    let mut early_events = Vec::new();
+    let mut early_bytes = 0;
+    let started = receive(&mut input, 4, |message| {
+        if message["params"]["threadId"] == thread_id && relevant_turn_event(&message) {
+            early_bytes += message.to_string().len();
+            if early_bytes > 1024 * 1024 {
+                return Err(io::Error::other(
+                    "Too much Codex output before turn admission",
+                ));
+            }
+            early_events.push(message);
+        }
+        Ok(())
+    })
+    .await?;
+    let turn_id = started["turn"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| io::Error::other("Codex did not provide a turn ID"))?;
+    let mut early_events = early_events.into_iter();
+    let mut commentary_items = HashSet::new();
+    let mut reported_command = false;
+    loop {
+        let message = match early_events.next() {
+            Some(message) => message,
+            None => read_message(&mut input).await?,
+        };
+        if let Some(request_id) = server_request_id(&message) {
+            match message["method"].as_str() {
+                Some(
+                    "item/commandExecution/requestApproval" | "item/fileChange/requestApproval",
+                ) => {
+                    send(
+                        &mut output,
+                        json!({"id":request_id,"result":{"decision":"decline"}}),
+                    )
+                    .await?;
+                    on_update(Update::Step("Declined an action in read-only mode"));
+                    continue;
+                }
+                _ => {
+                    return Err(io::Error::other(
+                        "Codex requested an unsupported action in read-only mode.",
+                    ));
+                }
+            }
+        }
+        let params = &message["params"];
+        if params["threadId"] != thread_id {
+            continue;
+        }
+        match message["method"].as_str() {
+            Some("item/agentMessage/delta") if params["turnId"] == turn_id => {
+                if params["itemId"]
+                    .as_str()
+                    .is_some_and(|id| commentary_items.contains(id))
+                {
+                    continue;
+                }
+                if let Some(delta) = params["delta"].as_str() {
+                    on_update(Update::Text(delta));
+                }
+            }
+            Some("item/started") if params["turnId"] == turn_id => {
+                let item = &params["item"];
+                let line = match item["type"].as_str() {
+                    Some("agentMessage") if item["phase"] == "commentary" => {
+                        if let Some(id) = item["id"].as_str() {
+                            commentary_items.insert(id.to_owned());
+                        }
+                        None
+                    }
+                    Some("commandExecution") if !reported_command => {
+                        reported_command = true;
+                        Some("Running a command".to_owned())
+                    }
+                    Some("webSearch") => step(
+                        "Searching the web for",
+                        item["query"].as_str().unwrap_or_default(),
+                    ),
+                    Some("mcpToolCall") => step("Using", item["tool"].as_str().unwrap_or_default()),
+                    _ => None,
+                };
+                if let Some(line) = line {
+                    on_update(Update::Step(&line));
+                }
+            }
+            Some("item/completed") if params["turnId"] == turn_id => {
+                let item = &params["item"];
+                if item["type"] == "commandExecution"
+                    && let Some(status) = item["status"].as_str()
+                {
+                    on_update(Update::CommandResult {
+                        status,
+                        exit_code: item["exitCode"]
+                            .as_i64()
+                            .and_then(|code| code.try_into().ok()),
+                    });
+                }
+            }
+            Some("turn/completed") if params["turn"]["id"] == turn_id => {
+                if params["turn"]["status"] == "completed" {
+                    return Ok(thread_id.to_owned());
+                }
+                let reason = params["turn"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default();
+                return Err(io::Error::other(format!(
+                    "Codex turn did not complete successfully. {}",
+                    redact(reason)
+                )));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn relevant_turn_event(message: &Value) -> bool {
+    matches!(
+        message["method"].as_str(),
+        Some("item/agentMessage/delta" | "item/started" | "item/completed" | "turn/completed")
+    )
+}
+
+fn server_request_id(message: &Value) -> Option<&Value> {
+    message["method"].as_str()?;
+    message
+        .get("id")
+        .filter(|id| id.is_string() || id.is_i64() || id.is_u64())
+}
+
+async fn send(output: &mut (impl AsyncWrite + Unpin), message: Value) -> io::Result<()> {
+    output.write_all(format!("{message}\n").as_bytes()).await?;
+    output.flush().await
+}
+
+async fn read_message(input: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Value> {
+    const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+    let mut line = String::new();
+    let bytes = input
+        .take((MAX_MESSAGE_BYTES + 1) as u64)
+        .read_line(&mut line)
+        .await?;
+    if bytes == 0 {
+        return Err(io::Error::new(
+            ErrorKind::UnexpectedEof,
+            "Codex App Server closed its output",
+        ));
+    }
+    if bytes > MAX_MESSAGE_BYTES || !line.ends_with('\n') {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Codex App Server message exceeded the frame limit or was truncated",
+        ));
+    }
+    serde_json::from_str(&line)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Invalid Codex App Server response"))
+}
+
+async fn receive(
+    input: &mut (impl AsyncBufRead + Unpin),
+    id: u64,
+    mut on_event: impl FnMut(Value) -> io::Result<()>,
+) -> io::Result<Value> {
+    loop {
+        let mut message = read_message(input).await?;
+        if server_request_id(&message).is_some() {
+            return Err(io::Error::other(
+                "Codex requested an action before the read-only turn was ready.",
+            ));
+        }
+        if message.get("method").is_some() || message["id"].as_u64() != Some(id) {
+            on_event(message)?;
+            continue;
+        }
+        if message.get("result").is_some() && message.get("error").is_none() {
+            return Ok(message["result"].take());
+        }
+        return Err(io::Error::other("Codex App Server rejected the request"));
+    }
+}

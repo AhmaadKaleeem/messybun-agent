@@ -1,0 +1,335 @@
+@font-face { font-family: "Plex"; font-weight: 400; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Plex"; font-weight: 500; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Plex"; font-weight: 600; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+
+/* Tokens: DESIGN.md, "The Page". Violet graphite surfaces; each logo colour has one job.
+   Blue acts, violet waits for you, jade adds, terracotta removes. Providers are named in words.
+   Serif for what people read and write, sans for controls. Sitka ships with Windows. */
+:root {
+  color-scheme: dark;
+  --bg: #141318; --panel: #1a1920; --raise: #24222c; --well: #0f0e12; --line: #322f3c; --edge: #625d72; --rule: #4a4658;
+  --text: #e9e7ee; --muted: #a9a5b6;
+  --accent: #2f6bd0; --accent-hover: #285cb5; --focus: #74a6ff; --wait: #b9a2f5;
+  --add: #62d3ac; --add-bg: #11261f; --del: #f4a085; --del-bg: #2d1a18;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  --serif: "Sitka Text", "Sitka", Georgia, serif;
+  font: 400 14px/1.55 "Plex", "Segoe UI", system-ui, sans-serif;
+  font-variant-ligatures: none;
+}
+* { box-sizing: border-box; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); overflow: hidden; }
+::selection { background: var(--accent); color: #fff; }
+h1, h2, p, ul, ol { margin: 0; }
+ul, ol { padding: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; border-radius: 8px; padding: 0; cursor: pointer; text-align: left; }
+button:disabled, button[aria-disabled="true"] { opacity: .5; cursor: default; }
+button:active:not(:disabled) { filter: brightness(1.25); translate: 0 1px; }
+svg { flex: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.quiet { color: var(--muted); }
+
+/* position: keeps screen-reader-only text inside its scroller, so it cannot stretch the page. */
+.app, .thread, .box { position: relative; }
+.app { height: 100%; display: grid; grid-template: 40px minmax(0, 1fr) / 248px minmax(0, 1fr); }
+
+.bar { grid-column: 1 / -1; display: flex; align-items: center; padding-left: 20px; background: var(--well); min-width: 0; user-select: none; }
+.brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.brand img { width: 20px; height: 20px; }
+.brand b { font: 600 16px var(--serif); white-space: nowrap; }
+.controls { display: flex; align-self: stretch; margin-left: 8px; }
+.controls button { width: 46px; justify-content: center; border-radius: 0; color: var(--muted); }
+.controls button:hover { background: var(--raise); color: var(--text); }
+.controls .close:hover { background: #c42b1c; color: #fff; }
+.waiting { min-height: 30px; padding: 2px 10px; white-space: nowrap; min-width: 0; flex: none; color: var(--wait); border: 1px solid var(--edge); }
+.waiting:hover { background: var(--raise); }
+.bar .error { margin-right: 16px; }
+
+nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 14px 20px 20px; background: var(--well); }
+.list { flex: 1; min-height: 0; overflow: auto; margin: 0 -12px; padding: 0 12px; }
+nav h2 { font: italic 400 15px var(--serif); color: var(--muted); padding: 20px 0 6px; }
+.item { width: calc(100% + 24px); margin: 0 -12px; min-height: 34px; padding: 6px 12px; flex: none; }
+.item:hover, .item[aria-current="true"] { background: var(--raise); }
+.item > span { min-width: 0; overflow: hidden; font: 14px/1.4 var(--serif); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.item small { display: block; font: 12px "Segoe UI", sans-serif; color: var(--wait); }
+.item.new { flex: none; }
+kbd { margin-left: auto; font: 13px "Segoe UI", sans-serif; color: var(--muted); white-space: nowrap; }
+input, textarea, select { background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
+textarea { caret-color: var(--focus); }
+input { min-height: 34px; padding: 4px 10px; min-width: 0; }
+::placeholder { color: var(--muted); opacity: 1; }
+.search { display: flex; align-items: center; gap: 8px; flex: none; width: calc(100% + 24px); margin: 0 -12px; min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; cursor: text; }
+.search:hover { background: var(--raise); }
+.search:focus-within { border-color: var(--focus); }
+.search input { flex: 1; width: 0; min-height: 0; padding: 0; background: none; border: 0; outline: 0; }
+.search input::placeholder { color: var(--text); }
+.list .quiet { padding: 24px 0; font: 15px var(--serif); }
+.who-list { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 12px; font: 14px/1.9 var(--serif); }
+.who-list ul { list-style: none; width: 100%; max-height: 160px; overflow: auto; }
+.who-list li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; }
+.who-list .limit { flex-basis: 100%; margin-bottom: 6px; }
+.who-list li b { font-weight: 600; white-space: nowrap; }
+.who-list li span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link { font: inherit; text-decoration: underline; text-underline-offset: 3px; border-radius: 2px; }
+.who-list .link { font: 14px "Segoe UI", sans-serif; min-height: 24px; }
+.link:hover:not(:disabled) { color: var(--focus); }
+
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.thread, .page { flex: 1; min-height: 0; overflow: auto; }
+.thread { container-type: inline-size; padding: 44px 24px 20px clamp(16px, 8%, 88px); }
+.page { padding: 24px max(24px, (100% - 680px) / 2); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.page h1 { font: 400 26px/1.25 var(--serif); }
+.chat-head { position: relative; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: -28px -8px 0 0; font-size: 13px; color: var(--muted); }
+.quiet-btn { min-height: 34px; padding: 4px 10px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.quiet-btn:hover { background: var(--raise); color: var(--text); }
+.confirm { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; color: var(--text); }
+.confirm p { width: 100%; font-size: 14px; }
+.chat-head .confirm button { margin: 0; }
+.btn.danger { border-color: var(--del); color: var(--del); }
+.turn { margin-bottom: 40px; }
+.turn > :not(.change) { max-width: 680px; }
+.you { font: 400 26px/1.3 "Sitka Display", var(--serif); text-wrap: balance; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+h2.you { font-size: 22px; }
+.you[data-long="true"] { font: 400 16px/1.55 var(--serif); text-wrap: pretty; }
+.who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 14px; color: var(--muted); margin: 14px 0 20px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.who b { color: var(--text); font-weight: 600; }
+.answer { font: 16px/1.65 var(--serif); overflow-wrap: anywhere; }
+.answer > * { margin-bottom: 12px; }
+.answer p { white-space: pre-wrap; }
+.answer .aside-note { font-size: 13px; color: var(--muted); }
+.answer h2 { font-size: 18px; font-weight: 600; margin-top: 20px; }
+.answer ul, .answer ol { padding-left: 20px; }
+code, pre { font-family: var(--mono); }
+.answer code { font-size: .8em; background: var(--raise); padding: 1px 5px; border-radius: 4px; }
+.answer pre { font-size: 12.5px; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow: auto; }
+.answer pre code { background: none; padding: 0; }
+.error { color: var(--del); }
+div.error { display: grid; gap: 8px; justify-items: start; }
+.error .btn { color: var(--text); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.url { user-select: all; overflow-wrap: anywhere; color: var(--text); }
+/* Copy sits above the block, so it never covers the code. */
+.code { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.code button { min-height: 28px; background: var(--raise); }
+.answer .code pre { align-self: stretch; margin: 0; }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { font-weight: 600; background: var(--panel); }
+blockquote { margin: 0 0 12px; padding: 8px 14px; background: var(--panel); border-radius: 8px; color: var(--muted); }
+blockquote > * + * { margin-top: 8px; }
+.answer li { white-space: pre-wrap; }
+.running { display: grid; gap: 6px; color: var(--muted); }
+.running span { font-variant-numeric: tabular-nums; }
+.progress { display: none; width: 160px; height: 2px; background: var(--line) linear-gradient(var(--focus), var(--focus)) no-repeat 0 0 / 40% 100%; }
+details { color: var(--muted); font-size: 13px; }
+
+.fix { list-style: none; margin-bottom: 24px; }
+.could { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 6px 0; font: 16px/1.6 var(--serif); }
+.could > p { font-style: italic; color: var(--muted); }
+.examples { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.examples button { font: inherit; min-height: 32px; border-radius: 4px; }
+.examples button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.safe { margin-top: auto; padding-top: 32px; color: var(--muted); }
+
+.btn { justify-content: center; min-height: 34px; padding: 4px 14px; border: 1px solid var(--edge); border-radius: 8px; font-weight: 500; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--raise); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+.select { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.select select { appearance: none; width: 100%; min-height: 34px; min-width: 0; padding: 4px 32px 4px 12px; background: var(--raise); border-color: transparent; font-size: 13px; text-overflow: ellipsis; cursor: pointer; }
+.select select:hover { border-color: var(--edge); }
+.select svg { position: absolute; right: 10px; top: 50%; translate: 0 -50%; pointer-events: none; color: var(--muted); }
+/* The open list is ours too. The element stays a native select, so keys and screen readers work as before. */
+.select select, .select select::picker(select) { appearance: base-select; }
+.select select::picker-icon { display: none; }
+.select select::picker(select) { margin-block: 4px; padding: 4px; max-height: min(320px, 60vh); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
+option { min-height: 32px; padding: 4px 12px; gap: 8px; border-radius: 4px; background: var(--panel); color: var(--text); font: 14px "Plex", "Segoe UI", sans-serif; white-space: nowrap; cursor: pointer; }
+option::checkmark { display: none; }
+option:checked { background: var(--raise); font-weight: 600; }
+option:hover, option:focus-visible { background: var(--accent); color: #fff; outline: 0; }
+
+/* The composer is part of the page, not a box. Choices read as a sentence with underlined words. */
+.box { margin: 0 clamp(16px, 5%, 80px) 8px clamp(16px, 8%, 88px); border-top: 1px solid var(--rule); padding: 12px 0 8px; font-family: var(--serif); }
+.box:focus-within { border-top-color: var(--focus); }
+.box #prompt { display: block; width: 100%; resize: none; background: none; border: 0; border-radius: 0; outline: 0; font: 17px/1.5 var(--serif); padding: 0 0 6px; min-height: 40px; max-height: 40vh; field-sizing: content; }
+.row { display: flex; align-items: flex-end; gap: 16px; }
+.picks { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 15px; }
+.where { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
+.join { color: var(--muted); }
+.box .select select { width: auto; field-sizing: content; max-width: 280px; min-height: 30px; padding: 2px 18px 2px 0; background: none; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; font: 15px var(--serif); color: var(--text); }
+.box .select select:hover { border-bottom-color: var(--text); }
+.box .select svg { right: 0; width: 12px; }
+.box .quiet-btn { font-family: "Segoe UI", sans-serif; min-height: 30px; }
+.send { min-width: 76px; min-height: 44px; margin-left: auto; font-family: "Segoe UI", sans-serif; }
+.latest { position: absolute; bottom: calc(100% + 8px); right: 0; background: var(--raise); font-family: "Segoe UI", sans-serif; }
+.note { font: 12px "Segoe UI", sans-serif; color: var(--muted); }
+.note:not(:empty) { padding-top: 8px; }
+
+/* A new chat is one page: folder, a large question, the sentence of choices, then ideas. */
+main[data-start="true"] { overflow: auto; padding: clamp(20px, 9vh, 96px) clamp(16px, (100% - 760px) / 2, 200px) 20px; }
+main[data-start="true"] .thread { flex: none; padding: 0; overflow: visible; }
+main[data-start="true"] .box { flex: none; margin: 0; padding: 0; border: 0; }
+main[data-start="true"] .where { font-size: 19px; color: var(--muted); }
+main[data-start="true"] .where .select select { font: 600 19px var(--serif); max-width: 100%; min-height: 36px; padding-right: 20px; }
+main[data-start="true"] .where .select svg { width: 13px; }
+main[data-start="true"] #prompt { font: 400 clamp(26px, 3vw, 38px)/1.2 "Sitka Display", var(--serif); margin-top: 24px; padding-bottom: 40px; border-bottom: 1px solid var(--line); }
+main[data-start="true"] #prompt:focus { border-bottom-color: var(--focus); }
+main[data-start="true"] .row { padding-top: 14px; align-items: center; }
+main[data-start="true"] .picks { font-size: 15px; }
+main[data-start="true"] .picks .select select { font-size: 15px; max-width: 320px; }
+.start { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: clamp(28px, 6vh, 64px); }
+
+/* A change sits under its answer. With room, the decision stands beside it, level with the last line,
+   so Keep never shows before the lines do. */
+.change { position: relative; margin-top: 24px; max-width: 680px; }
+.change:focus-visible { outline: 0; }
+.change:focus-visible::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--focus); pointer-events: none; }
+.change header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0 8px; border-top: 1px solid var(--rule); font: 17px var(--serif); }
+.change header b { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.counts { font-style: italic; color: var(--muted); }
+.diff { margin: 0; font-size: 13px; line-height: 28px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); overflow-x: auto; }
+.diff span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 14px 0 36px; text-indent: -36px; }
+.diff i { font-style: normal; display: inline-block; text-indent: 0; width: 36px; text-align: center; color: var(--muted); }
+.diff .add, .diff .add i { background: var(--add-bg); color: var(--add); }
+.diff .del, .diff .del i { background: var(--del-bg); color: var(--del); }
+.diff .del { text-decoration: line-through; text-decoration-color: #f4a08588; }
+.decide { display: grid; gap: 10px; max-width: 320px; padding-top: 14px; }
+.decide .btn { min-height: 44px; }
+.decide p { font-size: 13px; color: var(--muted); }
+.decide .wait { font: italic 18px var(--serif); color: var(--wait); }
+.change.done header { color: var(--muted); padding-bottom: 0; }
+.change.done header b { color: var(--text); }
+.change .state { flex: 1; min-width: 200px; }
+.change .back { min-height: 30px; color: var(--text); }
+.decide p.error { font-size: 13px; color: var(--del); }
+@container (min-width: 860px) {
+  .change:not(.done) { max-width: none; display: grid; grid-template-columns: minmax(0, 680px) 248px; column-gap: 40px; align-items: end; }
+  .change > header, .change > .diff { grid-column: 1; }
+  .change > .decide { grid-column: 2; grid-row: 1 / span 2; }
+}
+
+.page > * + * { margin-top: 14px; }
+.page h2 { font: 400 22px/1.3 var(--serif); margin-top: 40px; }
+.rows { list-style: none; border-top: 1px solid var(--line); }
+.page .rows { margin-top: 20px; }
+.rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.who-name { flex: 1; min-width: 140px; }
+.who-name b { display: block; font: 600 17px/1.4 var(--serif); }
+.who-name small { display: block; font-size: 13px; color: var(--muted); }
+.rows p { width: 100%; }
+.rows p:empty { display: none; }
+.add-account { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.add-account label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
+.rename input { margin-right: 8px; }
+.add-account input, .add-account .select select { font-size: 14px; font-weight: 400; }
+.add-account .select select { min-width: 160px; background: var(--panel); border-color: var(--edge); }
+.add-account input { width: 240px; max-width: 100%; }
+.page .hint { margin-top: 8px; font-size: 12px; }
+
+/* Narrow windows: the chat list moves to the top and the whole window scrolls. */
+@media (max-width: 700px) {
+  .app { display: flex; flex-direction: column; overflow: auto; }
+  .app > * { flex: none; }
+  .bar { min-height: 48px; padding-left: 10px; gap: 8px; }
+  .brand b, kbd { display: none; }
+  .controls button { min-width: 44px; }
+  nav { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; border-bottom: 1px solid var(--line); padding: 8px 20px; }
+  .list { grid-column: 1 / -1; max-height: 110px; }
+  .list .quiet { padding: 8px 0; }
+  nav h2 { padding-top: 8px; }
+  .who-list { grid-column: 1 / -1; padding: 0; }
+  .who-list ul { display: none; }
+  .btn, .item, .search, .quiet-btn, .waiting, .examples button, .select select, .link, .code button, .box .select select, .box .quiet-btn { min-height: 44px; }
+  .app > main { flex: 1 0 auto; overflow: visible; }
+  .app { scroll-padding-bottom: 130px; }
+  .thread, .page { flex: none; overflow: visible; padding: 16px 14px; }
+  .you { font-size: 21px; }
+  h2.you { font-size: 19px; }
+  .chat-head { margin: -8px -8px 4px 0; }
+  .box { margin: 0 10px 0; }
+  main[data-start="false"] .box { position: sticky; bottom: 0; z-index: 2; background: var(--bg); padding: 6px 0; }
+  /* A short composer: the choices stay on one line that scrolls sideways. */
+  main[data-start="false"] #prompt { font-size: 16px; min-height: 34px; max-height: 120px; padding-bottom: 2px; }
+  main[data-start="false"] :is(.picks, .where) { flex-wrap: nowrap; }
+  main[data-start="false"] .picks { overflow-x: auto; scrollbar-width: none; }
+  main[data-start="false"] .picks > * { flex: none; }
+  main[data-start="false"] .note:not(:empty) { padding-top: 2px; }
+  main[data-start="true"] { padding: 24px 14px; }
+  main[data-start="true"] #prompt { padding-bottom: 24px; margin-top: 16px; }
+  main[data-start="true"] .where, main[data-start="true"] .where .select select { font-size: 18px; }
+  main[data-start="true"] .picks, main[data-start="true"] .picks .select select { font-size: 15px; }
+  .start { padding-top: 32px; }
+  .could { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress { display: block; animation: sweep 1.4s ease-in-out infinite alternate; }
+  @keyframes sweep { to { background-position: 100% 0; } }
+}
+
+.version { margin-left: 1ch; }
+.limits { list-style: none; width: 100%; max-width: 360px; display: grid; gap: 10px; font-size: 13px; }
+.limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; font: 12px/1.4 "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+.limit meter, .limit small { grid-column: 1 / -1; }
+.limit small { color: var(--muted); font-size: 11px; }
+.limit meter { appearance: none; width: 100%; height: 6px; }
+.limit meter::-webkit-meter-bar { height: 6px; background: var(--raise); border: 0; border-radius: 3px; }
+.limit meter::-webkit-meter-optimum-value, .limit meter::-webkit-meter-suboptimum-value, .limit meter::-webkit-meter-even-less-good-value { border-radius: 3px; min-width: 6px; }
+.limit meter::-webkit-meter-optimum-value { background: var(--focus); }
+.limit meter::-webkit-meter-suboptimum-value { background: var(--wait); }
+.limit meter::-webkit-meter-even-less-good-value { background: var(--del); }
+.limit meter[value="0"]::-webkit-meter-optimum-value { min-width: 0; }
+.rows .limits li { display: block; padding: 0; border: 0; }
+.limits .plan::first-letter { text-transform: uppercase; }
+
+/* Dialogs open inside the composer, so they reset the type they would inherit from it. */
+dialog.instructions { width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 4rem); padding: 24px 28px; overflow: auto; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); color: var(--text); font: 400 14px/1.55 "Plex", "Segoe UI", system-ui, sans-serif; box-shadow: 0 16px 48px rgb(0 0 0 / .5); }
+dialog.instructions::backdrop { background: rgb(8 7 10 / .72); }
+dialog.instructions .body { display: grid; gap: 14px; min-width: 0; }
+dialog.instructions h2 { font: 400 24px/1.25 var(--serif); overflow-wrap: anywhere; }
+dialog.instructions textarea, dialog.instructions input:not([type="checkbox"]) { width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); color: var(--text); font: 15px/1.5 var(--serif); }
+dialog.instructions textarea { resize: vertical; }
+dialog.instructions :is(textarea, input):focus-visible { outline: 0; border-color: var(--focus); }
+dialog.instructions .quiet { font-size: 13px; }
+dialog.instructions .actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.turn > .quiet-btn { margin-left: -10px; }
+.steps { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.steps summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.steps ol { margin: 6px 0 0; padding-left: 22px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+.confirm-remove { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.history .save-row { display: flex; gap: 8px; }
+.history .save-row input { flex: 1; }
+.history ul { list-style: none; overflow-wrap: anywhere; }
+.history .points { max-height: 45vh; overflow: auto; border-bottom: 1px solid var(--line); }
+.history .points:empty { display: none; }
+.history .points li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.history .points li > span { flex: 1; min-width: 0; font: 15px/1.4 var(--serif); }
+.history small { display: block; color: var(--muted); font: 12px "Segoe UI", sans-serif; }
+.history .changes { width: 100%; display: grid; gap: 6px; justify-items: start; padding: 4px 0 6px 12px; border-left: 2px solid var(--line); }
+.history .changes label { display: flex; align-items: flex-start; gap: 8px; }
+.history .changes input { margin-top: 4px; accent-color: var(--accent); }
+dialog.instructions p[role="status"]:empty { position: absolute; }
+dialog.instructions textarea { min-height: 10em; field-sizing: fixed; }
+/* Focus moved there by the app, not by the keyboard: no ring around a heading. */
+h1[tabindex="-1"]:focus { outline: 0; }
+.rows .quiet-btn { text-decoration: underline; text-underline-offset: 3px; color: var(--text); padding-inline: 0; }
+.rows .quiet-btn:hover { background: none; color: var(--focus); }
+
+.confirm-remove .ask { flex-basis: 100%; }
+
+/* The drawn select keeps its words at the top unless told otherwise. */
+.box .select select { align-items: center; }
+
+.commits h3 { margin: 0; font: italic 400 16px var(--serif); color: var(--muted); }
+.commits h3 small { display: inline; font-size: 12px; }
+.commits .points { max-height: none; }
+.commits .points li > label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; font: 14px/1.4 var(--serif); }
+.commits .points li > label span { min-width: 0; }
+.commits .points label input { flex: none; width: auto; margin-top: 4px; accent-color: var(--accent); }
+.commits .file { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.commits .file > span { flex: 1; min-width: 0; font: 14px/1.4 var(--serif); }
+.commits .diff { width: 100%; max-height: 240px; overflow: auto; line-height: 20px; }

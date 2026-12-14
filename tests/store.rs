@@ -1,0 +1,281 @@
+use std::path::PathBuf;
+
+use messy_bun::store::{ExecutionEvidence, NewRun, Store};
+use serde_json::{Value, json};
+
+fn database(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("messy-bun-{name}-{}.db", std::process::id()));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    path
+}
+
+fn run<'a>(id: &'a str, chat: &'a str, may_write: bool) -> NewRun<'a> {
+    NewRun {
+        id,
+        chat,
+        provider: "claude",
+        account: "default",
+        model: "",
+        effort: "",
+        project: "C:\\work",
+        prompt: "question",
+        may_write,
+    }
+}
+
+fn status<'a>(tasks: &'a [Value], id: &str) -> &'a Value {
+    &tasks.iter().find(|task| task["id"] == id).unwrap()["status"]
+}
+
+/// The store is dropped without finishing its runs, which is what a crash leaves behind.
+#[test]
+fn a_cut_off_run_survives_restart_and_is_marked_not_resent() {
+    let path = database("crash");
+    {
+        let store = Store::open(&path).unwrap();
+        store.begin(&run("read", "a", false)).unwrap();
+        store.begin(&run("write", "b", true)).unwrap();
+        store.begin(&run("done", "c", true)).unwrap();
+        store.output("read", "half an answer").unwrap();
+        store
+            .finish("done", "completed", "answer", "s1", "")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.recover().unwrap(), 2);
+    let tasks = store.tasks().unwrap();
+    assert_eq!(status(&tasks, "read"), "interrupted");
+    assert_eq!(status(&tasks, "write"), "uncertain");
+    assert_eq!(status(&tasks, "done"), "completed");
+    assert_eq!(tasks[2]["output"], "half an answer");
+    assert_eq!(store.recover().unwrap(), 0);
+}
+
+#[test]
+fn a_reused_id_and_a_follow_up_into_another_folder_are_refused() {
+    let store = Store::open(&database("guard")).unwrap();
+    store.begin(&run("one", "a", false)).unwrap();
+    assert!(store.begin(&run("one", "a", false)).is_err());
+    let mut elsewhere = run("two", "a", false);
+    elsewhere.project = "C:\\other";
+    assert!(store.begin(&elsewhere).is_err());
+    elsewhere.chat = "b";
+    store.begin(&elsewhere).unwrap();
+}
+
+#[test]
+fn old_chats_are_imported_once_and_decisions_and_deletion_are_kept() {
+    let path = database("import");
+    let old = [
+        json!({"id": "new", "chat": "old", "provider": "codex", "account": "default", "project": "p",
+            "prompt": "second", "status": "running", "started": 2}),
+        json!({"id": "old", "provider": "codex", "account": "default", "project": "p",
+            "prompt": "first", "status": "completed", "output": "hi", "decisions": {"0": {"kept": false}}}),
+        json!({"id": "bad", "status": "nonsense"}),
+    ];
+    let mut store = Store::open(&path).unwrap();
+    store.import(&old).unwrap();
+    store.decide("new", &json!({"1": {"kept": false}})).unwrap();
+    store.import(&old).unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let tasks = store.tasks().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["id"], "new");
+    assert_eq!(tasks[0]["status"], "interrupted");
+    assert_eq!(tasks[0]["decisions"]["1"]["kept"], false);
+    assert_eq!(tasks[1]["chat"], "old");
+    assert_eq!(tasks[1]["decisions"]["0"]["kept"], false);
+    store.delete_chat("old").unwrap();
+    assert!(store.tasks().unwrap().is_empty());
+}
+
+#[test]
+fn projects_and_their_instructions_survive_restart() {
+    let path = database("projects");
+    let store = Store::open(&path).unwrap();
+    store.set_instructions("C:\\a", "  Use tabs.  ").unwrap();
+    store.open_project("C:\\b").unwrap();
+    store.open_project("C:\\a").unwrap();
+    assert!(
+        store
+            .set_instructions("C:\\a", &"x".repeat(17 * 1024))
+            .is_err()
+    );
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let projects = store.projects().unwrap();
+    assert_eq!(projects.len(), 2);
+    assert_eq!(projects[0]["path"], "C:\\a");
+    assert_eq!(store.instructions("C:\\a").unwrap(), "Use tabs.");
+    assert_eq!(store.instructions("C:\\unknown").unwrap(), "");
+}
+
+#[test]
+fn a_follow_up_resumes_only_the_last_finished_turn_of_the_same_account() {
+    let store = Store::open(&database("resume")).unwrap();
+    let resumable =
+        |provider: &str, account: &str| store.resumable("a", provider, account).unwrap();
+    assert_eq!(resumable("claude", "default"), None);
+    store.begin(&run("one", "a", false)).unwrap();
+    assert_eq!(resumable("claude", "default"), None);
+    store
+        .finish("one", "completed", "answer", "sess-1", "")
+        .unwrap();
+    assert_eq!(resumable("claude", "default").as_deref(), Some("sess-1"));
+    assert_eq!(resumable("claude", "work"), None);
+    assert_eq!(resumable("codex", "default"), None);
+    store.begin(&run("two", "a", false)).unwrap();
+    store.finish("two", "failed", "", "", "boom").unwrap();
+    assert_eq!(resumable("claude", "default"), None);
+    store.begin(&run("three", "a", false)).unwrap();
+    store
+        .finish("three", "completed", "answer", "--help", "")
+        .unwrap();
+    assert_eq!(resumable("claude", "default"), None);
+    store.steps("three", &["Reading a.js".to_owned()]).unwrap();
+    assert_eq!(store.tasks().unwrap()[0]["steps"][0], "Reading a.js");
+}
+
+#[test]
+fn removing_an_account_waits_for_its_run_and_drops_its_sessions() {
+    let store = Store::open(&database("forget")).unwrap();
+    store.begin(&run("one", "a", false)).unwrap();
+    assert!(store.forget_account("claude", "default").is_err());
+    store
+        .finish("one", "completed", "answer", "sess-1", "")
+        .unwrap();
+    store.forget_account("claude", "default").unwrap();
+    assert_eq!(store.resumable("a", "claude", "default").unwrap(), None);
+}
+
+#[test]
+fn provider_switches_share_a_chat_and_resume_only_with_intervening_evidence() {
+    let path = database("handoff");
+    let store = Store::open(&path).unwrap();
+    let mut claude = run("first", "shared", false);
+    claude.prompt = "Fix the invoice totals";
+    store.begin(&claude).unwrap();
+    store
+        .finish("first", "completed", "Initial diagnosis", "claude-abc", "")
+        .unwrap();
+
+    let mut codex = run("second", "shared", false);
+    codex.provider = "codex";
+    codex.prompt = "Implement the fix";
+    let next = store.continuation(&codex).unwrap();
+    assert_eq!(next.session, None);
+    assert!(next.context.contains("Initial diagnosis"));
+    store.begin(&codex).unwrap();
+    store
+        .record_evidence(
+            "second",
+            "C:\\work",
+            ExecutionEvidence::NativeCommand {
+                status: "completed",
+                exit_code: Some(0),
+            },
+        )
+        .unwrap();
+    store
+        .steps("second", &["Tests: 12 passed".to_owned()])
+        .unwrap();
+    store
+        .finish(
+            "second",
+            "completed",
+            "Updated invoice.rs\nOPENAI_API_KEY=private",
+            "codex-xyz",
+            "",
+        )
+        .unwrap();
+    store
+        .decide(
+            "first",
+            &json!({"0":{"kept":true,"after":"private saved file contents"}}),
+        )
+        .unwrap();
+    assert!(
+        store
+            .record_evidence(
+                "second",
+                "wrong folder",
+                ExecutionEvidence::FileKept("invoice.rs")
+            )
+            .is_err()
+    );
+    store
+        .record_evidence(
+            "second",
+            "C:\\work",
+            ExecutionEvidence::FileKept("invoice.rs"),
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    let follow_up = run("third", "shared", false);
+    let next = store.continuation(&follow_up).unwrap();
+    assert_eq!(next.session.as_deref(), Some("claude-abc"));
+    assert!(next.context.contains("Updated invoice.rs"));
+    assert!(next.context.contains("Tests: 12 passed"));
+    assert!(next.context.contains("1 kept, 0 skipped"));
+    assert!(
+        next.context
+            .contains("Provider command: completed (exit 0)")
+    );
+    assert!(next.context.contains("file invoice.rs: kept"));
+    assert!(!next.context.contains("Initial diagnosis"));
+    assert!(!next.context.contains("private"));
+    assert!(
+        store
+            .continuation(&NewRun {
+                account: "work",
+                ..follow_up
+            })
+            .unwrap()
+            .session
+            .is_none()
+    );
+    assert!(
+        store
+            .continuation(&NewRun {
+                may_write: true,
+                ..follow_up
+            })
+            .unwrap()
+            .session
+            .is_none()
+    );
+    assert!(
+        store
+            .continuation(&NewRun {
+                project: "another folder",
+                ..follow_up
+            })
+            .is_err()
+    );
+    store.begin(&follow_up).unwrap();
+    assert!(store.begin(&run("fourth", "shared", false)).is_err());
+    store
+        .finish("third", "completed", "", "claude-abc", "")
+        .unwrap();
+    let after_ack = store.continuation(&run("fourth", "shared", false)).unwrap();
+    assert!(!after_ack.context.contains("Provider command:"));
+    assert!(!after_ack.context.contains("file invoice.rs:"));
+}
+
+#[test]
+fn only_explicit_project_notes_become_confirmed_or_unresolved_context() {
+    let store = Store::open(&database("project-context")).unwrap();
+    store.open_project("project").unwrap();
+    store.set_instructions("project", "Use tabs.\nDecision: Keep offline mode.\nOpen requirement: Review CSV export.\nDecision: PASSWORD=private").unwrap();
+    let context = store.project_context("project").unwrap();
+    assert!(context.contains("Instructions for this project:\nUse tabs."));
+    assert!(context.contains("Confirmed project decisions:\nKeep offline mode."));
+    assert!(context.contains("Unresolved project requirements:\nReview CSV export."));
+    assert!(!context.contains("private"));
+    assert!(store.project_context("other").unwrap().is_empty());
+}

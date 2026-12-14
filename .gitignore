@@ -1,0 +1,25 @@
+# Build output
+/target/
+/desktop/node_modules/
+/desktop/dist/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+
+# Local tools and their working files
+/graphify-out/
+/.impeccable/
+/.stack/
+/.agents/
+/.claude/*
+!/.claude/agents/
+/.codex/config.toml
+
+# Secrets and local data
+.env
+.env.*
+*.pem
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.log
