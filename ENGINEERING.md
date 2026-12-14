@@ -6,6 +6,9 @@ Reuse first. Rust owns the control plane (process lifecycle, routing, permission
 ## Rust
 Stable toolchain, `cargo fmt`, `clippy`, `test`; Tokio; Serde. No `unwrap`/`expect` in recoverable paths, no unbounded tasks, no unjustified `unsafe`. Keep Tauri commands thin and validate frontend input in Rust. Split crates only at real boundaries.
 
+## Build and run
+Requirements: Rust stable (edition 2024), Node.js 22 or newer, the WebView2 runtime. In `desktop/`: `npm.cmd ci`, `npm.cmd run build`, `cargo build --locked --manifest-path src-tauri/Cargo.toml`, then run `src-tauri/target/debug/messy-bun-desktop.exe`. `cargo run --locked -- doctor` checks the Codex connection without starting a turn. Live tests are ignored by default (`-- --ignored`) and some use model quota.
+
 ## TypeScript
 Strict mode, functional components, no unrestricted `any`, local state first.
 
@@ -26,7 +29,7 @@ Planned, Implemented, Fixture-tested, Live-qualified, Accepted, Blocked. A fixtu
 Small changes, `type(scope): summary`, never destroy uncommitted work.
 
 ## Reuse record
-THIRD_PARTY.md: repository, commit, files, license, how integrated, changes.
+THIRD_PARTY.md lists only code and assets reused from others: source, revision, files, license and use. It carries no stack, dependency or internal design details. Before an installer ships, generate the license and notice bundle for the packaged dependencies.
 
 ## Done
 Acceptance met, tests pass, failure paths handled, UI states present, docs match, reuse attributed, limitations recorded.
