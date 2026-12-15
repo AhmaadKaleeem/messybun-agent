@@ -8,12 +8,12 @@ React + Tauri UI -> Tauri commands -> Rust Intelligence Engine -> provider adapt
 ```
 
 ## Implemented boundaries
-- `src/codex.rs`: Codex App Server over stdio, read-only sandbox, account profile through `CODEX_HOME`.
-- `src/claude.rs`: Claude Code print mode with stream-json, read-only tool list, account profile through `CLAUDE_CONFIG_DIR`.
-- `src/accounts.rs`: account profiles and their config directories.
-- `src/store.rs`: SQLite run history, provider-independent conversation identity, account-bound native resume and deterministic projection of intervening evidence.
-- `desktop/src-tauri`: thin commands, cancellation, streaming channel.
+- `src/codex.rs` runs the Codex App Server over stdio. It uses a read-only sandbox. The account profile comes through `CODEX_HOME`.
+- `src/claude.rs` runs Claude Code in print mode with stream-json. It uses a read-only tool list. The account profile comes through `CLAUDE_CONFIG_DIR`.
+- `src/accounts.rs` holds the account profiles and their config directories.
+- `src/store.rs` holds the SQLite run history. It also holds the conversation identity that does not depend on the provider, the native resume that is bound to an account, and the fixed projection of the evidence between turns.
+- `desktop/src-tauri` holds thin commands, cancellation and the streaming channel.
 
-One conversation can have several native sessions. In the current slice, the latest completed run for a compatible target serves as its synchronization point. Rust assembles recent evidence and admits the next run; adapters keep credentials and provider protocols native. The conversation stays pinned to its project until environment reconciliation is implemented. Model reasoning is supplied by authorized agents as needed. Routing, parallel worktrees and remote access are later layers on the same records.
+One conversation can have several native sessions. In the current slice, the latest completed run for a compatible target is the synchronization point. Rust collects recent evidence and admits the next run. The adapters keep credentials and provider protocols native. The conversation stays pinned to its project until environment reconciliation exists. Authorized agents supply the model reasoning when it is needed. Routing, parallel worktrees and remote access are later layers on the same records.
 
 Future lifecycle: Created, Queued, Running, AwaitingApproval, Completed, Failed, Interrupted, Recovering, Cancelled.

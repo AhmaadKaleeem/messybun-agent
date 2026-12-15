@@ -1,6 +1,6 @@
 # Conversation continuity and cross-provider handoff
 
-Keep the chat, run history, and project decisions in Messy Bun. Use the provider's native session for eligible same-provider follow-ups. On a manual target change, resume that account's compatible native session if one exists, or start one with a bounded packet. Returning to a previously used target supplies the intervening evidence. [M11 scope](../modules/M11-sessions.md), [M23–M25 register](../MODULES.md#group-5-context-and-continuity), [desktop run entry](../../desktop/src-tauri/src/main.rs#L288)
+Keep the chat, run history, and project decisions in Messy Bun. Use the provider's native session for eligible same-provider follow-ups. On a manual target change, resume that account's compatible native session if one exists, or start one with a bounded packet. Returning to a previously used target supplies the intervening evidence. [M11 scope](../modules/M11-sessions.md), [M23–M25 register](../register/group-5-context.md), [desktop run entry](../../desktop/src-tauri/src/main.rs#L288)
 
 ## Prototype and current implementation
 

@@ -7,32 +7,32 @@
 web
 
 ## Users
-First users are developers with several AI coding subscriptions on Windows (owner, 2026-12-14; see docs/PRD.md). Wording and first run must work for someone who has never used a terminal. The owner uses it now; it is meant to become a public open-source product.
+The first users are developers who have several AI coding subscriptions on Windows (owner, 2026-12-14, see docs/PRD.md). The words and the first run must work for a person who has never used a terminal. The owner uses the app now. It will become a public open-source product.
 
 ## Product Purpose
-One workspace for managing, coordinating and using native AI coding agents without losing what each can do. Tagline: "Your agents. One workspace."
+Messy Bun puts native AI coding agents in one workspace. You manage them, coordinate them and use them without losing what each one can do. Tagline: "Your agents. One workspace."
 
 ## Positioning
-Native runtimes, native auth and native session identity behind one Rust control plane, with tasks separated by account and project.
+Each agent keeps its native runtime, its native sign-in and its native session identity. One Rust control plane sits above them. Tasks stay separate by account and by project.
 
 ## Operating Context
-Tauri desktop window beside an editor and terminal. Keyboard first. Remote web and mobile access are planned.
+A Tauri desktop window that sits beside an editor and a terminal. It is keyboard first. Remote web and mobile access are planned.
 
 ## Capabilities and Constraints
-Current behavior is tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). The UI shows unbuilt capability only as disabled and labelled. Provider output is rendered as text, never HTML.
+[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) tracks what works today. The screen shows a capability that is not built only as disabled and labelled. The app shows provider output as text and never as HTML.
 
 ## Brand Commitments
-Name "Messy Bun Agent" (short: Messy Bun). Supplied logo, background removal allowed (user, 2026-12-14). Brand colors: violet `#8B5CF6` Messy Bun, jade `#10A37F` Codex, terracotta `#D97757` Claude, blue `#4285F4` Antigravity. Direction: precise, calm, capable.
+Name: "Messy Bun Agent". Short name: Messy Bun. The logo is supplied. You can remove its background (user, 2026-12-14). Brand colors: violet `#8B5CF6` for Messy Bun, jade `#10A37F` for Codex, terracotta `#D97757` for Claude, blue `#4285F4` for Antigravity. Direction: precise, calm, capable.
 
 ## Evidence on Hand
-No users, testimonials or metrics. Do not invent any.
+There are no users, testimonials or metrics. Do not invent any.
 
 ## Product Principles
-1. Show only what is real; unknown stays unknown.
-2. Provider identity and account are always visible next to their work.
+1. Show only what is real. Unknown stays unknown.
+2. Show the provider and the account next to their work at all times.
 3. Keyboard first.
-4. Running work never blocks reading and never dispatches twice.
-5. Reuse before writing.
+4. Running work never blocks reading. Running work never starts twice.
+5. Reuse before you write.
 
 ## Accessibility & Inclusion
-WCAG 2.2 AA; full keyboard access; reduced motion; no state by color alone.
+Meet WCAG 2.2 AA. Give full keyboard access. Respect reduced motion. Never show a state by color alone.

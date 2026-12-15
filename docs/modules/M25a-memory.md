@@ -1,10 +1,11 @@
 # M25a Basic project memory
 
-Release: MVP 1. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
+Release: MVP 1. [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md) gives the status.
 
-The project's Instructions box (M03) holds notes and decisions the person wrote. It can be read, edited and cleared, is stored in `messy-bun.db` (16 KiB limit) and is put in front of every question in that project. No second store was added. Nothing is written to it automatically.
+The Instructions box of a project (M03) holds the notes and decisions that the person wrote. The person can read, edit and clear it. It is stored in `messy-bun.db` with a limit of 16 KiB. The app puts it in front of every question in that project. There is no second store. The app never writes to it by itself.
 
-MVP 1 also records confirmed project decisions with source and revision where available. Notes, suggestions, observed facts and outdated entries have distinct status. Supply current project instructions and relevant confirmed decisions on handoff. Structured decision history and verification dates are still to implement.
+MVP 1 also records confirmed project decisions, with the source and the revision where they are known. Notes, suggestions, observed facts and outdated entries each have their own status. On a handoff, send the current project instructions and the confirmed decisions that apply. Structured decision history and verification dates are not built yet.
 
 ## Remaining
-Live: a stated project rule is applied in a new session. Needs sign in. Retrieval is MVP 2.
+- Live check that a stated project rule applies in a new session. This needs a sign-in.
+- Retrieval is MVP 2.

@@ -1,42 +1,42 @@
 # M07 Multiple account management
 
-Release: MVP 1, milestone 2. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
+Release: MVP 1, milestone 2. [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md) gives the status.
 
 ## Done
-Add, pick, rename and remove an account; check its sign in; see the runtime version. A follow-up stays on the provider session only for the same account (M11).
+The person can add, pick, rename and remove an account. The person can check its sign-in and see the version of the runtime. A follow-up stays on the provider session only for the same account (M11).
 
-Removing asks first, because it deletes the profile folder with the sign in and history the provider kept there. Chats in Messy Bun stay. The CLI's default account cannot be removed. Removal is refused while that account is answering, and its session IDs are dropped.
+Remove asks first. It deletes the profile folder with the sign-in and the history that the provider kept there. Chats in Messy Bun stay. The app cannot remove the default account of the CLI. The app refuses a removal while that account is answering. It drops the session IDs of the account.
 
 ## Security
-The app stores the account name and its config directory only. The name is validated before any path is built.
+The app stores only the account name and its config directory. It checks the name before it builds any path.
 
 ## Tests
-`tests/store.rs` (refused while running, sessions dropped). Screen check of Remove and Keep it on 2026-12-14 with a mocked backend.
+`tests/store.rs` covers the refusal while a run is active and the dropped sessions. On 2026-12-14 the Remove and Keep it screen ran with a mocked backend.
 
 ## Remaining
-Live: two signed-in accounts answer in turn without sharing sign in or history. Needs sign in.
+Live check: two signed-in accounts answer in turn. They do not share a sign-in or a history. This needs a sign-in.
 
 ## Selection
-Manual. Automatic switching stays disabled.
+Selection is manual. Automatic switching stays disabled.
 
 ## Sign in inside the app (2026-12-15)
-No command window opens. The provider's own program does the sign in and stores the credentials in the account's own folder. The password is typed on the provider's page.
+No command window opens. The program of the provider does the sign-in. It stores the credentials in the own folder of the account. The person types the password on the page of the provider.
 
-- Codex: App Server `account/login/start`, then `account/login/completed`. The app opens the page, only on `https://auth.openai.com`.
-- Claude Code: `claude auth login`, the published command, run with no window. Claude Code opens Anthropic's page itself. The app reads no address, code or token from it. If no page opens, the person runs the same command in a terminal.
-- One sign in at a time. Cancel, or ten minutes, ends the provider process.
-- Codex waits on port 1455 and cancels a sign in already waiting there.
+- **Codex:** The app calls App Server `account/login/start` and then waits for `account/login/completed`. The app opens the page only on `https://auth.openai.com`.
+- **Claude Code:** The app runs `claude auth login`, the published command, with no window. Claude Code opens the page of Anthropic by itself. The app reads no address, no code and no token from it. If no page opens, the person runs the same command in a terminal.
+- Only one sign-in runs at a time. A cancel, or ten minutes, ends the provider process.
+- Codex waits on port 1455. It cancels a sign-in that already waits there.
 
 ## Anthropic's terms (checked 2026-12-15)
 Source: https://code.claude.com/docs/en/legal-and-compliance
 
 | Condition | State |
 |---|---|
-| Claude Code unmodified and installed as published | Met. Installed by the person or through winget |
-| No built in authentication method removed or restricted | The app no longer refuses API keys or cloud providers. One gap: read-only turns use `--restricted`, which ignores settings files, so an `apiKeyHelper` or key set only there is not used |
-| Each person signs in with their own account and is billed directly | Met |
-| No collecting or passing on Claude.ai credentials | Met. Sign in completes in Anthropic's own flow |
-| No Claude or Anthropic names or logos as our own | Met |
-| Agreeing to the Commercial Terms to run Claude Code in a product | **Open. The owner must do this before a public release** |
+| Claude Code is not changed and is installed as published | Met. The person installs it, or winget installs it |
+| The app removes or limits no built-in authentication method | The app no longer refuses API keys or cloud providers. One gap remains. Read-only turns use `--restricted`, which ignores settings files. An `apiKeyHelper` or a key that exists only there is not used |
+| Each person signs in with their own account and pays directly | Met |
+| The app does not collect or pass on Claude.ai credentials | Met. The sign-in ends in the own flow of Anthropic |
+| The app does not use Claude or Anthropic names or logos as its own | Met |
+| The person agrees to the Commercial Terms to run Claude Code in a product | **Open. The owner must do this before a public release** |
 
-Evidence: `tests/sign_in.rs` (fixtures), `tests/live_sign_in.rs` (`claude auth login` waits with an empty profile). Codex start and cancel were probed live with an empty profile. No sign in has been completed through the new view.
+Evidence: `tests/sign_in.rs` (fixtures) and `tests/live_sign_in.rs` (`claude auth login` waits with an empty profile). Codex start and cancel were tested live with an empty profile. On 2026-12-16 both sign-in starts passed again on a real computer. No sign-in was completed through the new view.

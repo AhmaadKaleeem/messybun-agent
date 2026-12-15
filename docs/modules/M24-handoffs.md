@@ -1,11 +1,24 @@
 # M24 Conversation handoffs
 
-MVP 1 supports manual provider, account, model and effort changes within one visible conversation. Rust selects the compatible native session and sends the relevant context. Changing permission modes or compatible environments requires policy validation and context reconciliation. The first slice keeps the existing project and read-only boundaries. It never dispatches an extra turn on a switch, retries a failed run automatically, or uses account switching to evade usage restrictions.
+MVP 1 supports manual changes of provider, account, model and effort inside one visible conversation. Rust selects the compatible native session and sends the relevant context. A change of permission mode or a change to a compatible environment needs policy validation and context reconciliation. The first slice keeps the project boundary and the read-only boundary that exist today. On a switch, it never starts an extra turn. It never retries a failed run by itself. It never uses an account switch to avoid a usage limit.
 
-MVP 2 adds automatic routing, coordinated delegation, advanced context selection and parallel handoffs through M19–M23. The engine uses deterministic Rust and calls an eligible configured agent only for reasoning. No separate paid coordination model is required.
+MVP 2 adds automatic routing, coordinated delegation, advanced context selection and parallel handoffs through M19 to M23. The engine uses fixed Rust code. It calls an eligible configured agent only for reasoning. It needs no separate paid coordination model.
 
-Acceptance: In a real Fixious or Todow task, ask Claude Code to investigate, switch to Codex in the same conversation to implement, approve and run the tests, then return to Claude for review. Continue without restating the objective. Verify the selected account owns each native handle, the returning provider receives relevant intervening work, and switching cannot broaden permissions. Inspect the diff, exercise restore, make a local commit, then reopen the app and continue the same conversation.
+## Acceptance
+Use a real Fixious task or a real Todow task.
+1. Ask Claude Code to investigate.
+2. Switch to Codex in the same conversation to implement. Approve and run the tests.
+3. Return to Claude for review.
+4. Continue without restating the objective.
 
-The [continuity research](../research/conversation-continuity.md) records the earlier prototype, source locations, license boundaries and reuse decisions.
+Verify these points.
+- The selected account owns each native handle.
+- The returning provider receives the relevant work from between its turns.
+- A switch cannot widen permissions.
 
-An opt-in adapter check runs a real Claude → Codex → Claude turn sequence in one stored conversation, closes and reopens SQLite, and checks that the last reply combines a marker available only in Claude's native session with a second marker from the intervening Codex turn. Run `cargo test --locked --test live_continuity -- --ignored` with both native accounts signed in. This is separate from the full desktop coding walkthrough above.
+Then inspect the diff, test restore and make a local commit. Reopen the app and continue the same conversation.
+
+The [continuity research](../research/conversation-continuity.md) records the earlier prototype, the source locations, the license limits and the reuse decisions.
+
+## Adapter check
+An opt-in check runs a real Claude, Codex, Claude sequence of turns in one stored conversation. It closes and reopens SQLite. It checks that the last reply combines two markers. One marker exists only in the native session of Claude. The other comes from the Codex turn between them. Run `cargo test --locked --test live_continuity -- --ignored` with both native accounts signed in. This check is separate from the full desktop coding walkthrough above.
