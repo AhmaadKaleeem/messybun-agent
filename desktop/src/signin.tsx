@@ -42,7 +42,9 @@ export function useSignIn<A extends Account>({ name, copy, onDone }: {
         <p className="quiet">You type your password on their page. Messy Bun never sees it.</p>
         {now.account.provider === "claude" && (
           <>
-            <p className="quiet">Page did not open? Open a terminal, type <code>claude auth login</code> and press Enter.</p>
+            {now.account.name === "default" && (
+              <p className="quiet">Page did not open? Open a terminal, type <code>claude auth login</code> and press Enter.</p>
+            )}
             <p className="quiet">Using an API key or a work account? Set it up in Claude Code and Messy Bun will use it.</p>
           </>
         )}

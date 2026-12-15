@@ -71,8 +71,8 @@ M02 starts in milestone 1 with the layout and shared components.
 
 | Step | Where | Opens when |
 |---|---|---|
-| 1 Read only | M04, M05 | Exists, not yet live |
-| 2 Proposed changes, manual Keep | M15 (current code) | Exists, not yet live |
+| 1 Read only | M04, M05 | M01 and M32 done |
+| 2 Proposed changes, manual Keep | M15 (current code) | Step 1 |
 | 3 Checkpoints and restore | M16 | M31 and M32 done |
 | 4 Permissions and approvals | M14 | Step 3 passes |
 | 5 Native writes | M04, M05 | Steps 3 and 4 pass and workspace enforcement is verified on Windows, per provider |

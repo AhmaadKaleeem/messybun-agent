@@ -1,8 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
-import { diff, EDIT_RULES, parse, visible, type Edit } from "./edits";
+import { diff, DIRECT_RULES, EDIT_RULES, parse, visible, type Edit } from "./edits";
 import {
   accountLabel, chatOf, load, PROVIDER_NAME, STATUS_TEXT, trouble,
   type Account, type Decision, type Provider, type Task,
@@ -11,6 +11,7 @@ import { blocks, linksAsText, type Block } from "./markdown";
 import "./workspace.css";
 import { History } from "./history";
 import { Commits } from "./commits";
+import { Commands } from "./commands";
 import { useSignIn } from "./signin";
 
 type Project = { path: string; instructions: string };
@@ -83,6 +84,8 @@ function LimitBar({ label, used, resets }: Limit) {
   );
 }
 const accountKey = (a: { provider: Provider; name?: string; account?: string }) => `${a.provider}/${a.name ?? a.account}`;
+/** Lines the app itself adds after a turn that could change files. */
+const CHANGED = /^(Changed|Added|Removed) /;
 const folderName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 const stored = (key: string, fallback: string) => localStorage.getItem(key) ?? fallback;
 const reviews = (turn: Task): Review[] =>
@@ -162,13 +165,15 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
   const [removing, setRemoving] = useState("");
   const [install, setInstall] = useState({ key: "", step: "" });
   async function startInstall(account: Account) {
+    setInstall({ key: accountKey(account), step: "running" });
+    setError("");
     try {
       await invoke("install_tool", { provider: account.provider });
-      setInstall({ key: accountKey(account), step: "started" });
-      setError("");
+      check(account);
     } catch (reason) {
-      setInstall({ key: "", step: "" });
       setError(String(reason));
+    } finally {
+      setInstall({ key: "", step: "" });
     }
   }
   async function remove(account: Account) {
@@ -182,14 +187,19 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
     setRemoving("");
   }
   const [versions, setVersions] = useState<Partial<Record<Provider, string>>>({});
-  useEffect(() => {
-    for (const each of ["codex", "claude"] as const) {
-      // A missing tool is already reported by the sign in check.
-      void invoke<string>("runtime_version", { provider: each })
-        .then((version) => setVersions((known) => ({ ...known, [each]: version })))
-        .catch(() => undefined);
-    }
+  const readVersion = useCallback((provider: Provider) => {
+    void invoke<string>("runtime_version", { provider })
+      .then((version) => setVersions((known) => ({ ...known, [provider]: version })))
+      .catch(() => setVersions((known) => ({ ...known, [provider]: undefined })));
   }, []);
+  useEffect(() => {
+    readVersion("codex");
+    readVersion("claude");
+  }, [readVersion]);
+  function check(account: Account) {
+    onCheck(account);
+    readVersion(account.provider);
+  }
   const rename = (event: FormEvent) => {
     event.preventDefault();
     onRename(renaming.key, renaming.name.trim());
@@ -231,8 +241,8 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
                 <span className="who-name"><b>{PROVIDER_NAME[account.provider]}</b><small>{nameOf(account.provider, account.name)}</small></span>
               )}
               {renaming.key !== key && <button type="button" className="quiet-btn" onClick={() => setRenaming({ key, name: nameOf(account.provider, account.name) })}>Rename</button>}
-              <button type="button" className="quiet-btn" onClick={() => onCheck(account)}>{missing ? "Check again" : "Check sign in"}</button>
-              {missing && install.key !== key && <button type="button" className="btn" onClick={() => setInstall({ key, step: "ask" })}>Install</button>}
+              <button type="button" className="quiet-btn" onClick={() => check(account)}>{missing ? "Check again" : "Check sign in"}</button>
+              {missing && install.key !== key && <button type="button" className="btn" disabled={install.step === "running"} onClick={() => setInstall({ key, step: "ask" })}>Install</button>}
               {missing && install.key === key && install.step === "ask" && (
                 <p className="confirm-remove" role="alert">
                   <span className="ask">This downloads {PACKAGE[account.provider]} with winget, the Windows installer. A window opens so you can watch it.</span>
@@ -240,8 +250,8 @@ function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, on
                   <button type="button" className="quiet-btn" onClick={() => setInstall({ key: "", step: "" })}>Not now</button>
                 </p>
               )}
-              {missing && install.key === key && install.step === "started" && (
-                <p className="confirm-remove" role="status">Follow the window that opened. When it has finished, press Check again.</p>
+              {install.key === key && install.step === "running" && (
+                <p className="confirm-remove" role="status">Installing {PROVIDER_NAME[account.provider]}. Follow the instructions in the Windows installer.</p>
               )}
               {!missing && <button type="button" className="btn" onClick={() => onSignIn(account)}>{state === "in" ? "Sign in again" : "Sign in"}</button>}
               {account.name !== "default" && removing !== key && <button type="button" className="quiet-btn" onClick={() => setRemoving(key)}>Remove</button>}
@@ -328,6 +338,29 @@ function Instructions({ folder, value, onSave }: { folder: string; value: string
   );
 }
 
+/** Asks what to do with a folder in the left list. Files on disk are never touched. */
+function RemoveFolder({ name, error, onHide, onDelete, onClose }: { name: string; error: string; onHide: () => void; onDelete: () => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return (
+    <dialog ref={dialog} className="instructions" aria-labelledby="remove-title" onClose={onClose}
+      onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
+      <div className="body">
+        <h2 id="remove-title">Remove {name}?</h2>
+        <p>Your files are never touched.</p>
+        <p><b>Remove from list</b> hides it. Its chats, instructions and version history stay saved, and come back when you add the folder again.</p>
+        <p><b>Delete saved data</b> erases its chats, instructions, notes and version history from Messy Bun. This cannot be undone.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" className="btn" autoFocus onClick={onClose}>Keep it</button>
+          <button type="button" className="btn" onClick={onHide}>Remove from list</button>
+          <button type="button" className="btn danger" onClick={onDelete}>Delete saved data</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function ChangeCard({ review, position, busy, error, onKeep, onReject, onUndo, onAskAgain }: {
   review: Review; position: string; busy: string; error: string;
   onKeep: (event: ReactMouseEvent) => void; onReject: (event: ReactMouseEvent) => void;
@@ -394,10 +427,16 @@ function Workspace() {
   const [target, setTarget] = useState(() => stored("messy-bun.chosen-account", stored("messy-bun.account", "").replace(/^codex\/default$/, "")));
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  // The folder and account the person let change files. Never remembered after closing.
+  const [editsFor, setEditsFor] = useState("");
   const [project, setProject] = useState(() => stored("messy-bun.project", ""));
   const [prompt, setPrompt] = useState("");
   const [search, setSearch] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
+  // Folders taken off the list. Their chats and notes stay saved until deleted.
+  const [hidden, setHidden] = useState<string[]>(() => { try { return JSON.parse(stored("messy-bun.hidden-folders", "[]")) as string[]; } catch { return []; } });
+  useEffect(() => localStorage.setItem("messy-bun.hidden-folders", JSON.stringify(hidden)), [hidden]);
+  const [removing, setRemoving] = useState({ path: "", error: "" });
   const [saved, setSaved] = useState(true);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
@@ -449,6 +488,8 @@ function Workspace() {
   const account = accounts.find((a) => accountKey(a) === target)
     ?? (unusable(accounts[0]) ? accounts.find((a) => stateOf(a) === "in" || stateOf(a) === "apikey") : undefined)
     ?? accounts[0];
+  const scope = `${folder.trim()}|${accountKey(account)}`;
+  const edits = account.provider === "claude" && editsFor === scope;
   const accountProblem = unusable(account)
     ? `${PROVIDER_NAME[account.provider]} is not ${stateOf(account) === "missing" ? "installed" : "signed in"}. Choose another account or see Accounts.` : "";
   const claudeModels = overviews[accountKey(account)]?.models;
@@ -577,10 +618,11 @@ function Workspace() {
     const leaving = chat && path !== folder;
     if (leaving) newChat();
     setProject(path);
+    setHidden((list) => list.filter((p) => p !== path));
     void invoke("open_project", { path }).then(refreshProjects).catch(() => undefined);
     setNotice(leaving ? `Started a new chat for ${folderName(path)}. Your earlier chat is in the list.` : "");
   }
-  const recent = [...new Set([folder, ...projects.map((p) => p.path), ...tasks.map((task) => task.project)].filter((path) => path.trim()))].slice(0, 8);
+  const recent = [...new Set([folder, ...projects.map((p) => p.path)].filter((path) => path.trim() && (path === folder || !hidden.includes(path))))].slice(0, 8);
   // The full path only when two folders share a name.
   const folderLabel = (path: string) => (recent.filter((p) => folderName(p) === folderName(path)).length > 1 ? path : folderName(path));
 
@@ -642,7 +684,8 @@ function Workspace() {
     try {
       const session = await invoke<string>("run_task", {
         id, chat: turn.chat, question, provider: turn.provider, account: turn.account, model, effort, project: turn.project,
-        prompt: `${EDIT_RULES}\n\nQuestion: ${question}`,
+        prompt: `${edits ? DIRECT_RULES : EDIT_RULES}\n\nQuestion: ${question}`,
+        edits,
         onOutput, onStep,
       });
       patch(id, () => ({ session, status: "completed", ended: Date.now() }));
@@ -852,8 +895,9 @@ function Workspace() {
     }
   };
 
-  // One row per chat, grouped by folder, newest activity first.
+  // Each saved folder is an environment with its own chats, newest activity first.
   const groups = new Map<string, { id: string; title: string; note: string }[]>();
+  if (!search) for (const p of projects) if (!hidden.includes(p.path)) groups.set(p.path, []);
   const seen = new Set<string>();
   for (const task of tasks) {
     const id = chatOf(task);
@@ -864,8 +908,30 @@ function Workspace() {
     if (!own.some((t) => `${t.prompt}\n${t.output}`.toLowerCase().includes(search.toLowerCase()))) continue;
     const note = task.status === "running" ? `${PROVIDER_NAME[task.provider]} is working`
       : waiting.some((r) => chatOf(r.turn) === id) ? "Waiting for your answer" : task.status === "completed" ? "" : STATUS_TEXT[task.status];
-    const name = folderName(task.project);
-    groups.set(name, [...(groups.get(name) ?? []), { id, title, note }]);
+    if (hidden.includes(task.project)) continue;
+    groups.set(task.project, [...(groups.get(task.project) ?? []), { id, title, note }]);
+  }
+  const leave = (path: string) => {
+    if (path === folder) { if (chat) newChat(); setProject(""); }
+    setRemoving({ path: "", error: "" });
+  };
+  async function deleteEnvironment(path: string) {
+    try {
+      await invoke("delete_project", { path });
+      leave(path);
+      setHidden((list) => list.filter((p) => p !== path));
+      setTasks((list) => list.filter((task) => task.project !== path));
+      await refreshProjects();
+    } catch (reason) {
+      setRemoving({ path, error: String(reason) });
+    }
+  }
+  // A new chat inside one environment.
+  function startIn(path: string) {
+    newChat();
+    setProject(path);
+    setHidden((list) => list.filter((p) => p !== path));
+    void invoke("open_project", { path }).then(refreshProjects).catch(() => undefined);
   }
 
   // Where the question is asked, like an environment picker.
@@ -887,6 +953,7 @@ function Workspace() {
             }} />
           <History folder={folder} name={folderName(folder)} />
           <Commits folder={folder} name={folderName(folder)} />
+          <Commands key={folder} folder={folder} name={folderName(folder)} />
         </>
       )}
     </span>
@@ -908,15 +975,24 @@ function Workspace() {
 
       <nav aria-label="Chats">
         <button type="button" className="item new" onClick={newChat}>New chat<kbd>Ctrl N</kbd></button>
+        <button type="button" className="item" onClick={() => void chooseFolder()}>Add folder</button>
         <label className="search">
           <input ref={searchRef} type="search" aria-label="Search chats (Ctrl+K)" placeholder="Search chats" value={search}
             onChange={(event) => setSearch(event.target.value)} />
           {!search && <kbd>Ctrl K</kbd>}
         </label>
         <div className="list">
-          {[...groups].map(([name, rows]) => (
-            <section key={name}>
-              <h2>{name}</h2>
+          {[...groups].map(([path, rows]) => (
+            <section key={path} className="env" aria-current={path === folder && view === "chat"}>
+              <h2>
+                <button type="button" className="env-name" title={path} onClick={() => startIn(path)}>{folderLabel(path)}</button>
+                <button type="button" className="env-act" aria-label={`New chat in ${folderLabel(path)}`} title="New chat here" onClick={() => startIn(path)}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
+                </button>
+                <button type="button" className="env-act env-remove" aria-label={`Remove ${folderLabel(path)}`} title="Remove" onClick={() => setRemoving({ path, error: "" })}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+                </button>
+              </h2>
               {rows.map((row) => (
                 <button key={row.id} type="button" className="item" aria-current={row.id === chat} onClick={() => open(row.id)}>
                   <span>{row.title}{row.note && <small>{row.note}</small>}</span>
@@ -941,6 +1017,12 @@ function Workspace() {
           <button type="button" className="link" aria-current={view === "accounts"} onClick={() => openAccounts()}>Rename or add accounts</button>
         </section>
       </nav>
+      {removing.path && (
+        <RemoveFolder name={folderName(removing.path)} error={removing.error}
+          onHide={() => { setHidden((list) => [...list, removing.path]); leave(removing.path); }}
+          onDelete={() => void deleteEnvironment(removing.path)}
+          onClose={() => setRemoving({ path: "", error: "" })} />
+      )}
 
       <main data-start={starting}>
         {view === "accounts" ? (
@@ -983,6 +1065,12 @@ function Workspace() {
                           <b>{PROVIDER_NAME[turn.provider]}</b>
                           <span>{nameOf(turn.provider, turn.account)} account{turn.model && `, ${turn.model}`}{turn.started && `, ${new Date(turn.started).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}</span>
                         </p>
+                        {turn.status !== "running" && turn.steps?.some((line) => CHANGED.test(line)) && (
+                          <div className="changed">
+                            <p>These files changed while it worked. Open History to compare or undo.</p>
+                            <ul>{turn.steps.filter((line) => CHANGED.test(line)).map((line, i) => <li key={i}>{line}</li>)}</ul>
+                          </div>
+                        )}
                         {!!turn.steps?.length && (
                           <details className="steps">
                             <summary>{turn.status === "running" ? turn.steps.at(-1) : `${turn.steps.length} ${turn.steps.length === 1 ? "step" : "steps"}`}</summary>
@@ -1046,13 +1134,21 @@ function Workspace() {
                       </Select>
                     </>
                   )}
+                  {account.provider === "claude" && folder.trim() && (
+                    <Select aria-label="What it may do with your files" value={edits ? "direct" : ""}
+                      onChange={(event) => setEditsFor(event.target.value ? scope : "")}>
+                      <option value="">suggests changes</option>
+                      <option value="direct">changes files itself</option>
+                    </Select>
+                  )}
                   {!starting && folderPick}
                 </div>
                 {running
                   ? <button key="stop" type="button" className="btn send" aria-disabled={stopping === latest.id} onClick={stop}><Icon name="stop" />{stopping === latest.id ? "Stopping…" : "Stop"}</button>
                   : <button key="send" type="submit" className={prompt.trim() ? "btn primary send" : "btn send"}>Send</button>}
               </div>
-              <p className="note" role="status">{notice || accountsError || accountProblem}</p>
+              <p className="note" role="status">{notice || accountsError || accountProblem
+                || (edits ? "Claude Code will change files here without asking. A checkpoint is saved first. Files your Git ignores are not in it." : "")}</p>
             </form>
             {starting && (
               <div className="start">
@@ -1073,7 +1169,7 @@ function Workspace() {
                     ))}
                   </div>
                 </div>
-                <p className="safe">Nothing in your files changes until you say yes.</p>
+                {!edits && <p className="safe">Nothing in your files changes until you say yes.</p>}
               </div>
             )}
           </>

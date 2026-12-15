@@ -1,4 +1,4 @@
-//! Runs provider and tool processes so that nothing they start outlives the run.
+//! Runs provider and tool processes under a shared supervisor.
 //! On Windows every child joins a Job Object that is terminated when the run ends
 //! or when this app exits. This stops runaway processes; it is not a sandbox.
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ERROR_TAIL_BYTES: usize = 16 * 1024;
 
 pub struct Spec {
-    /// Must be absolute. No shell is involved and arguments are passed as a list.
+    /// Must be absolute. The supervisor passes an argument list without building a shell command.
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: PathBuf,
@@ -99,7 +99,7 @@ impl Supervised {
         self.0.stderr().take().ok_or_else(|| missing("errors"))
     }
 
-    /// Waits for the program and everything it started. Read both outputs while waiting.
+    /// Waits for the program and, on Windows, the whole job. Drain both outputs while waiting.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.0.wait().await
     }
@@ -130,7 +130,8 @@ impl Supervised {
             }),
             None => work.await,
         };
-        let _ = self.stop().await;
+        let cleanup = self.stop().await;
+        let result = result.and_then(|value| cleanup.map(|()| value));
         let Err(error) = result else {
             return result;
         };
@@ -157,14 +158,31 @@ impl Drop for Supervised {
 /// The last lines of an error stream, without lines that may name a credential.
 pub async fn error_tail(mut errors: impl AsyncRead + Unpin) -> String {
     let mut kept = Vec::new();
+    let mut starts_mid_line = false;
     let mut chunk = [0; 4096];
     while let Ok(read @ 1..) = errors.read(&mut chunk).await {
         kept.extend_from_slice(&chunk[..read]);
         if kept.len() > ERROR_TAIL_BYTES {
-            kept.drain(..kept.len() - ERROR_TAIL_BYTES);
+            let discarded = kept.len() - ERROR_TAIL_BYTES;
+            starts_mid_line = kept[discarded - 1] != b'\n';
+            kept.drain(..discarded);
         }
     }
-    redact(&String::from_utf8_lossy(&kept))
+    // A clipped line may have lost the marker that would have caused redaction.
+    let start = if starts_mid_line {
+        kept.iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(kept.len(), |newline| newline + 1)
+    } else {
+        0
+    };
+    let mut detail = redact(&String::from_utf8_lossy(&kept[start..]));
+    let mut excess = detail.len().saturating_sub(ERROR_TAIL_BYTES);
+    while !detail.is_char_boundary(excess) {
+        excess += 1;
+    }
+    detail.drain(..excess);
+    detail
 }
 
 pub(crate) fn redact(text: &str) -> String {

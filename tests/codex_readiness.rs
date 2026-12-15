@@ -158,6 +158,7 @@ async fn a_read_only_turn_streams_only_its_own_output_and_disallows_approval() {
         resume: None,
         model: Some("model-a".into()),
         effort: Some("low".into()),
+        edits: false,
     };
     let (result, ()) = tokio::join!(
         run_read_only_turn(
@@ -290,4 +291,15 @@ async fn a_failed_turn_says_why_without_repeating_credentials() {
     .to_string();
     assert!(error.contains("usage limit"), "{error}");
     assert!(!error.contains("Bearer"), "{error}");
+}
+
+#[tokio::test]
+async fn refuses_an_oversized_provider_frame() {
+    let mut frame = vec![b'x'; 8 * 1024 * 1024 + 1];
+    frame.push(b'\n');
+    let error = read_account(frame.as_slice(), tokio::io::sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("frame limit"));
 }

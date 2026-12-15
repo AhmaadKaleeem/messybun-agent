@@ -1,6 +1,6 @@
 # M10 Unified conversations
 
-Status: **fixture-tested in part.** MVP 1, milestone 2.
+Release: MVP 1, milestone 2. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## MVP 1 contract
 

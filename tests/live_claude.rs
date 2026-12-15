@@ -51,6 +51,7 @@ async fn a_question_its_steps_a_follow_up_after_restart_and_stop() {
         model: Some("haiku".into()),
         effort: None,
         resume: None,
+        edits: false,
     };
 
     let mut answer = String::new();

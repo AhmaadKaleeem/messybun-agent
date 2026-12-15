@@ -1,14 +1,14 @@
 //! Real processes. This test binary is also the program it starts: `helper` acts
 //! on MESSY_HELPER and does nothing in a normal test run.
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use messy_bun::process::{Spec, error_tail, start};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const HELPER_ARGS: [&str; 4] = ["helper", "--exact", "--nocapture", "--test-threads=1"];
 
@@ -74,6 +74,14 @@ fn helper() {
             eprintln!("@err Authorization: Bearer abc");
             std::io::stdout().flush().unwrap();
             std::process::exit(3);
+        }
+        "stream" => {
+            println!("\n@stdout ready");
+            eprintln!("@stderr ready");
+            std::io::stdout().flush().unwrap();
+            let mut input = [0];
+            std::io::stdin().read_exact(&mut input).unwrap();
+            std::process::exit(i32::from(input[0]));
         }
         "noisy" => {
             for line in 0..4000 {
@@ -269,4 +277,53 @@ fn a_program_that_cannot_start_is_reported_as_never_started() {
     let missing = std::env::temp_dir().join("messy-bun-no-such-program.exe");
     assert!(start(&Spec::new(missing, std::env::temp_dir())).is_err());
     assert!(start(&Spec::new("relative", std::env::temp_dir())).is_err());
+}
+
+#[tokio::test]
+async fn both_streams_arrive_before_the_child_can_exit() {
+    let beat = scratch("stream");
+    let mut run = start(&helper_spec("stream", &beat)).unwrap();
+    let mut input = run.stdin().unwrap();
+    let output = run.stdout().unwrap();
+    let errors = BufReader::new(run.stderr().unwrap());
+
+    async fn until_ready(stream: impl tokio::io::AsyncBufRead + Unpin, marker: &str) {
+        let mut lines = stream.lines();
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line == marker {
+                return;
+            }
+        }
+        panic!("process closed its stream before {marker}");
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            until_ready(output, "@stdout ready"),
+            until_ready(errors, "@stderr ready")
+        );
+        input.write_all(&[7]).await.unwrap();
+        assert_eq!(run.wait().await.unwrap().code(), Some(7));
+    })
+    .await
+    .expect("the child must send both markers before it receives input");
+}
+
+#[tokio::test]
+async fn the_error_tail_discards_a_line_whose_prefix_was_trimmed() {
+    let mut output = b"Authorization: Bearer ".to_vec();
+    output.extend(std::iter::repeat_n(b'x', 16 * 1024));
+    output.extend_from_slice(b"\nnext diagnostic\n");
+
+    assert!(error_tail(output.as_slice()).await == "next diagnostic");
+}
+
+#[tokio::test]
+async fn the_error_tail_stays_bounded_after_decoding_invalid_utf8() {
+    let mut output = vec![0xff; 16 * 1024 - 5];
+    output.extend_from_slice(b"\nend\n");
+
+    let tail = error_tail(output.as_slice()).await;
+    assert!(tail.ends_with("\nend"));
+    assert!(tail.len() <= 16 * 1024);
 }

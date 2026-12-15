@@ -121,3 +121,14 @@ async fn overview_invents_nothing_when_a_request_fails_or_the_stream_ends() {
     let cut = read_overview(BufReader::new(&b""[..])).await.unwrap();
     assert_eq!(cut, empty);
 }
+
+#[tokio::test]
+async fn refuses_an_oversized_provider_frame() {
+    let mut frame = vec![b'x'; 8 * 1024 * 1024 + 1];
+    frame.push(b'\n');
+    let error = messy_bun::claude::read_stream(frame.as_slice(), |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("frame limit"));
+}

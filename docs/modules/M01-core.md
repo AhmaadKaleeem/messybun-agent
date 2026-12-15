@@ -1,6 +1,6 @@
 # M01 Rust core and process supervision
 
-Status: **live-qualified on Windows 11 with Claude Code and Codex.** Approved and built 2026-12-14. Release: MVP 1, milestone 1.
+Release: MVP 1, milestone 1. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## Purpose
 Run provider and tool processes so that every run can be started, watched, stopped and accounted for, and nothing is left running afterwards.
@@ -61,13 +61,13 @@ error_tail(stream) -> String             // last 16 KiB, credential-looking line
 - M26 relies on the start error: a run that started and has no confirmed result is uncertain and is never resent.
 - Command working folder is `cwd`; M14 checks it before calling.
 - Error text is bounded, kept in memory, shown under Technical details and never written to a log.
-- The sign-in window is not supervised on purpose. It is a visible console the person types in.
+- Interactive sign-in belongs to M32. Claude's native login runs outside the job so the browser it opens can stay open.
 
 ## Interface requirements
 No new screen in M01. Existing Stop, "Stopped" and Technical details use the new states. Command output screens belong to M14.
 
 ## Security
-- `program` must be absolute. Arguments are a list and no shell is used.
+- `program` must be absolute. The supervisor passes an argument list without building a shell command. Windows handles batch executables through its command interpreter.
 - Child environment changes are explicit. Provider override variables stay refused by the adapters.
 - A Job Object stops runaway processes. It is not a sandbox and does not restrict files or network.
 
@@ -88,7 +88,7 @@ Tests use a small helper program built with the project, so no provider or netwo
 
 ## Acceptance criteria
 1. All integration tests above pass on Windows 11.
-2. No provider adapter spawns a process itself.
+2. Provider adapters start all in-scope processes through the shared supervisor.
 3. Stop returns within 2 seconds and leaves no process from the run.
 4. Callers receive command output as it arrives, the exit status, and whether the process ever started.
 5. `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test --locked` pass.
@@ -105,6 +105,21 @@ The live tests qualify the provider adapters separately from the real-process in
 - Claude Code live, 2026-12-15. `cargo test --locked --test live_claude -- --ignored` verified a file read, streamed answer, resumed follow-up and Stop. The adapter process was observed during the run and was gone at the two-second check.
 - Codex live, 2026-12-15. `cargo test --locked --test live_codex_stop -- --ignored --nocapture` verified an exact reply, observed a second turn streaming, and confirmed that the observed process tree was gone 288 ms after cancellation.
 - Desktop, 2026-12-15. Codex returned the complete library listing in native Tauri. A separate live turn streamed text, Stop returned the composer to Send, the database recorded cancellation, and the observed provider processes exited. The owner confirmed Claude Code Stop in the desktop app.
+
+## Windows MVP 1 closeout
+
+Rechecked on Windows 11 on 2026-12-16.
+
+| Criterion | Evidence |
+|---|---|
+| 1. Process integration | `cargo test --locked --test process` passed all 14 tests. Forced exit of the supervising process ended the Windows job. Codex and Claude fixtures each rejected an oversized frame. |
+| 2. Shared supervision | Codex and Claude turns and account checks use `process::start`. The sign-in exception is in M32. |
+| 3. Stop | The dedicated test stopped a running child and grandchild within two seconds. A concurrent run kept working. |
+| 4. Streaming and lifecycle | A helper sent markers on both streams while waiting for input, then returned the requested exit status. The start-failure test distinguishes a program that never ran. Failure details discard clipped lines and stay within 16 KiB as UTF-8. A successful protocol exchange returns a cleanup error if Stop fails. |
+| 5. Build checks | Rust formatting, core and Tauri Clippy, the locked Rust suite, the desktop production build and the desktop task check passed. |
+| 6. Reuse record | [THIRD_PARTY.md](../../THIRD_PARTY.md) records `process-wrap` 11.1.0. |
+
+The signed-in provider and desktop evidence above comes from 2026-12-15. The 2026-12-16 checks used local processes and fixtures.
 
 ## Remaining
 - Unix uses a process group, so a child survives if the app is killed. Windows is the only release target.

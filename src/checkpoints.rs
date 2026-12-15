@@ -1,7 +1,9 @@
 //! Local version history for a folder, with or without Git in it.
 //! Each folder gets a private Git directory in the app data folder. The person's own
-//! repository, staging area, history, config, hooks and filters are never used.
+//! repository, staging area, history, hooks and filters are never used. It is only asked,
+//! without writing anything, which ignored files it tracks.
 //! This is not a security boundary: it cannot undo anything done outside the folder.
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use crate::edits;
@@ -19,6 +22,10 @@ const MAX_FILE: u64 = 10 * 1024 * 1024;
 const MAX_FILES: usize = 50_000;
 const MAX_OUTPUT: u64 = 64 * 1024 * 1024;
 const LIMIT: Duration = Duration::from_secs(300);
+
+/// Snapshots share one index per folder, so they take turns.
+// shortcut: one queue for all folders, split it per folder if saves ever wait on each other.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
 pub struct Checkpoints {
     git: PathBuf,
@@ -58,6 +65,25 @@ fn skip(path: &str, reason: impl Into<String>) -> Skipped {
     }
 }
 
+/// The names `is_secret` leaves out, as patterns. A tool that writes on its own is refused
+/// these, because no checkpoint could put them back.
+pub const UNSAVED_SECRETS: &[&str] = &[
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "*.keystore",
+    "id_rsa",
+    "id_ed25519",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "credentials.json",
+    "secrets.json",
+];
+
 /// Judged by name only, so a secret kept under an ordinary name is still saved.
 fn is_secret(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
@@ -78,6 +104,44 @@ fn is_secret(path: &str) -> bool {
                 | "credentials.json"
                 | "secrets.json"
         )
+}
+
+/// Runs one Git command, feeds it `input` and returns what it prints.
+async fn output(spec: &Spec, input: &[u8]) -> io::Result<Vec<u8>> {
+    let mut run = start(spec)?;
+    let mut stdin = run.stdin()?;
+    let stdout = run.stdout()?;
+    let stderr = run.stderr()?;
+    let work = async {
+        let send = async {
+            // A command that reads nothing may close its input first.
+            let _ = stdin.write_all(input).await;
+            drop(stdin);
+        };
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        let mut stdout = stdout.take(MAX_OUTPUT);
+        let mut stderr = stderr.take(64 * 1024);
+        let (_, read, _) = tokio::join!(
+            send,
+            stdout.read_to_end(&mut output),
+            stderr.read_to_end(&mut errors)
+        );
+        read?;
+        if !run.wait().await?.success() {
+            let text = String::from_utf8_lossy(&errors);
+            let line = text.lines().next().unwrap_or("Git failed");
+            return Err(io::Error::other(format!("Version history failed. {line}")));
+        }
+        Ok(output)
+    };
+    timeout(LIMIT, work)
+        .await
+        .map_err(|_| io::Error::new(ErrorKind::TimedOut, "Version history took too long"))?
+}
+
+fn index_name() -> String {
+    format!("index-{}", std::process::id())
 }
 
 /// True when the file or any folder above it, inside `folder`, is a link or junction.
@@ -118,6 +182,52 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Deletes the private version history kept for a folder. Nothing in the folder is touched.
+pub fn forget(data: &Path, folder: &Path) -> io::Result<()> {
+    let folder = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    let store = data
+        .join("checkpoints")
+        .join(key(&folder.to_string_lossy().to_lowercase()));
+    if remove_dir_all(&store).is_err() {
+        // Git writes its objects read-only, which Windows will not delete.
+        for entry in walk(&store) {
+            if let Ok(meta) = fs::metadata(&entry) {
+                let mut mode = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)] // Windows only app
+                mode.set_readonly(false);
+                let _ = fs::set_permissions(&entry, mode);
+            }
+        }
+        remove_dir_all(&store)?;
+    }
+    Ok(())
+}
+
+/// A folder that is already gone counts as removed.
+fn remove_dir_all(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut all = vec![dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                all.extend(walk(&path));
+            } else {
+                all.push(path);
+            }
+        }
+    }
+    all
 }
 
 impl Checkpoints {
@@ -193,7 +303,7 @@ impl Checkpoints {
             ("GIT_DIR", dir.clone()),
             ("GIT_COMMON_DIR", dir.clone()),
             ("GIT_WORK_TREE", folder.clone()),
-            ("GIT_INDEX_FILE", format!("{dir}/index")),
+            ("GIT_INDEX_FILE", format!("{dir}/{}", index_name())),
             ("GIT_OBJECT_DIRECTORY", format!("{dir}/objects")),
             ("GIT_ALTERNATE_OBJECT_DIRECTORIES", String::new()),
             ("GIT_NAMESPACE", String::new()),
@@ -210,36 +320,26 @@ impl Checkpoints {
         ] {
             spec = spec.env(name, value);
         }
-        let mut run = start(&spec)?;
-        let mut stdin = run.stdin()?;
-        let stdout = run.stdout()?;
-        let stderr = run.stderr()?;
-        let work = async {
-            let send = async {
-                // A command that reads nothing may close its input first.
-                let _ = stdin.write_all(input).await;
-                drop(stdin);
-            };
-            let mut output = Vec::new();
-            let mut errors = Vec::new();
-            let mut stdout = stdout.take(MAX_OUTPUT);
-            let mut stderr = stderr.take(64 * 1024);
-            let (_, read, _) = tokio::join!(
-                send,
-                stdout.read_to_end(&mut output),
-                stderr.read_to_end(&mut errors)
-            );
-            read?;
-            if !run.wait().await?.success() {
-                let text = String::from_utf8_lossy(&errors);
-                let line = text.lines().next().unwrap_or("Git failed");
-                return Err(io::Error::other(format!("Version history failed. {line}")));
-            }
-            Ok(output)
-        };
-        timeout(LIMIT, work)
-            .await
-            .map_err(|_| io::Error::new(ErrorKind::TimedOut, "Version history took too long"))?
+        output(&spec, input).await
+    }
+
+    /// Tracked files that an ignore rule also matches. Asking writes nothing.
+    async fn tracked_but_ignored(&self) -> io::Result<Vec<u8>> {
+        if !self.folder.ancestors().any(|dir| dir.join(".git").exists()) {
+            return Ok(Vec::new());
+        }
+        let spec = Spec::new(&self.git, &self.folder)
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+            ])
+            .env("GIT_OPTIONAL_LOCKS", "0");
+        output(&spec, &[]).await
     }
 
     async fn line(&self, args: &[&str]) -> io::Result<String> {
@@ -249,9 +349,13 @@ impl Checkpoints {
 
     /// Records the folder as it is now in a fresh private index and returns the tree.
     async fn snapshot(&self) -> io::Result<(String, Vec<Skipped>)> {
-        match fs::remove_file(self.store.join("git").join("index")) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            _ => {}
+        // The index is this process's own, so anything left under its name is from a dead run.
+        let index = self.store.join("git").join(index_name());
+        for left in [index.with_extension("lock"), index.clone()] {
+            match fs::remove_file(left) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
         let listed = self
             .git(&["ls-files", "-z", "--others", "--exclude-standard"], &[])
@@ -259,7 +363,22 @@ impl Checkpoints {
         let mut wanted = Vec::new();
         let mut skipped = Vec::new();
         let mut count = 0;
-        for name in listed.split(|byte| *byte == 0).filter(|n| !n.is_empty()) {
+        let tracked = match self.tracked_but_ignored().await {
+            Ok(tracked) => tracked,
+            Err(_) => {
+                skipped.push(skip("Ignored files your Git tracks", "Could not be listed"));
+                Vec::new()
+            }
+        };
+        let names: BTreeSet<&[u8]> = listed
+            .split(|byte| *byte == 0)
+            .chain(tracked.split(|byte| *byte == 0).filter(|name| {
+                let path = self.folder.join(String::from_utf8_lossy(name).as_ref());
+                fs::symlink_metadata(path).is_ok_and(|data| !data.is_dir())
+            }))
+            .filter(|name| !name.is_empty())
+            .collect();
+        for name in names {
             let Ok(path) = std::str::from_utf8(name) else {
                 skipped.push(skip(&String::from_utf8_lossy(name), "Unreadable name"));
                 continue;
@@ -285,10 +404,13 @@ impl Checkpoints {
         }
         self.git(&["update-index", "--add", "-z", "--stdin"], &wanted)
             .await?;
-        Ok((self.line(&["write-tree"]).await?, skipped))
+        let tree = self.line(&["write-tree"]).await?;
+        let _ = fs::remove_file(index);
+        Ok((tree, skipped))
     }
 
     pub async fn save(&self, label: &str) -> io::Result<Saved> {
+        let _one = ONE_AT_A_TIME.lock().await;
         let (tree, skipped) = self.snapshot().await?;
         let id = self.record(&tree, label).await?;
         Ok(Saved { id, skipped })
@@ -380,6 +502,7 @@ impl Checkpoints {
 
     /// What has happened in the folder since the checkpoint.
     pub async fn compare(&self, id: &str) -> io::Result<Vec<Value>> {
+        let _one = ONE_AT_A_TIME.lock().await;
         let then = self.tree(id).await?;
         let (now, _) = self.snapshot().await?;
         Ok(self
@@ -397,15 +520,28 @@ impl Checkpoints {
             .collect())
     }
 
+    fn drop_empty_folders(&self, removed: &Path) {
+        // remove_dir refuses a folder that still holds anything.
+        for dir in removed.ancestors().skip(1) {
+            if dir == self.folder || fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+    }
+
     /// Puts back every changed file, or only those in `only`. The current state is saved first.
     pub async fn restore(&self, id: &str, only: Option<&[String]>) -> io::Result<Restored> {
+        let _one = ONE_AT_A_TIME.lock().await;
         let then = self.tree(id).await?;
         let (now, mut skipped) = self.snapshot().await?;
         let safety = self.record(&now, "Before restore").await?;
         // Only what a restore would have touched is worth reporting.
         skipped.clear();
         let mut files = Vec::new();
-        for (mode, blob, status, path) in self.difference(&now, &then).await? {
+        let mut changes = self.difference(&now, &then).await?;
+        // Removals first: a file may be taking a folder's place, or differ only by letter case.
+        changes.sort_by_key(|change| change.2 != b'D');
+        for (mode, blob, status, path) in changes {
             if only.is_some_and(|only| !only.contains(&path)) {
                 continue;
             }
@@ -422,7 +558,7 @@ impl Checkpoints {
                 continue;
             }
             let done = if status == b'D' {
-                fs::remove_file(&target)
+                fs::remove_file(&target).inspect(|()| self.drop_empty_folders(&target))
             } else if mode.starts_with("100") {
                 let content = self.git(&["cat-file", "blob", &blob], &[]).await?;
                 replace(&target, &content)

@@ -1,6 +1,6 @@
 # M07 Multiple account management
 
-Status: **fixture-tested.** MVP 1, milestone 2.
+Release: MVP 1, milestone 2. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## Done
 Add, pick, rename and remove an account; check its sign in; see the runtime version. A follow-up stays on the provider session only for the same account (M11).

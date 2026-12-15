@@ -14,6 +14,10 @@ the new lines
 The BEFORE text must appear only once in the file. Leave it empty to create a new file. The user decides whether each change is made. Explain the change in plain words outside the block.
 Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;
 
+/** Sent instead of EDIT_RULES when the person lets the provider change files itself. */
+export const DIRECT_RULES = `You can read and change files in this folder. Make the changes yourself with your file tools, then say in plain words what you changed and why. You cannot run programs. Some files are protected and will be refused. Say so when that happens and do not look for another way.
+Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;
+
 const BLOCK = /^```messybun-edit[ \t]+(.+?)[ \t]*\n<{7} BEFORE\n([\s\S]*?)^={7}\n([\s\S]*?)^>{7} AFTER\n```[ \t]*$/gm;
 const MARKER = /^(<{7}|={7}|>{7})/m;
 

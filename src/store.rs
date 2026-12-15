@@ -63,6 +63,7 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE command_requests ADD COLUMN argv TEXT;
      ALTER TABLE command_requests ADD COLUMN run_id TEXT REFERENCES runs(id) ON DELETE CASCADE;
      ALTER TABLE command_requests ADD COLUMN project_root TEXT;",
+    "CREATE TABLE legacy_history_import (completed INTEGER PRIMARY KEY CHECK (completed = 1));",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -424,6 +425,82 @@ impl Store {
         self.record_evidence(run, project, evidence)?;
         transaction.commit().map_err(failed)
     }
+    /// A command the person typed. No provider run owns it, and the stored line is what runs.
+    pub fn request_person_command(&self, project: &str, line: &str) -> io::Result<Value> {
+        let shell = crate::commands::shell();
+        let shell = shell.to_string_lossy();
+        let (root, program, cwd) = Self::resolve_command(&ProjectCommand {
+            run: "",
+            project,
+            program: &shell,
+            cwd: project,
+            argv: &[],
+        })?;
+        if line.trim().is_empty() || line.len() > 4096 || line.chars().any(char::is_control) {
+            return Err(io::Error::other("Type one command on one line."));
+        }
+        if crate::process::redact(line) != line.trim() {
+            return Err(io::Error::other(
+                "This looks like it holds a password or key, so it is not saved or run.",
+            ));
+        }
+        self.0
+            .query_row(
+                "INSERT INTO command_requests (project, program, cwd, created, argv, project_root)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *",
+                params![
+                    project,
+                    program,
+                    cwd,
+                    now(),
+                    json!(["/d", "/c", line]).to_string(),
+                    root,
+                ],
+                command_request,
+            )
+            .map_err(failed)
+    }
+
+    /// Spends the one decision on a typed command and returns its folder and line.
+    pub fn decide_person_command(&self, id: &str, approve: bool) -> io::Result<(String, String)> {
+        let (project, root, argv): (String, String, String) = self
+            .0
+            .query_row(
+                "SELECT project, project_root, argv FROM command_requests
+                 WHERE id = ?1 AND status = 'pending' AND run_id IS NULL AND argv IS NOT NULL",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(failed)?
+            .ok_or_else(|| io::Error::other("This request has already been decided or expired."))?;
+        let same = Path::new(&project)
+            .canonicalize()
+            .is_ok_and(|now| now.to_str() == Some(root.as_str()));
+        if approve && !same {
+            return Err(io::Error::other(
+                "The folder changed. Ask for the command again.",
+            ));
+        }
+        let count = self
+            .0
+            .execute(
+                "UPDATE command_requests SET status = ?2, decided = ?3,
+                 ended = CASE WHEN ?2 = 'denied' THEN ?3 END
+                 WHERE id = ?1 AND status = 'pending'",
+                params![id, if approve { "running" } else { "denied" }, now()],
+            )
+            .map_err(failed)?;
+        if count != 1 {
+            return Err(io::Error::other(
+                "This request has already been decided or expired.",
+            ));
+        }
+        let argv: Vec<String> = serde_json::from_str(&argv).map_err(io::Error::other)?;
+        let line = argv.into_iter().nth(2).unwrap_or_default();
+        Ok((project, line))
+    }
+
     pub fn request_command(&self, project: &str, program: &str, cwd: &str) -> io::Result<Value> {
         self.0.query_row(
             "INSERT INTO command_requests (project, program, cwd, created) VALUES (?1, ?2, ?3, ?4)
@@ -490,16 +567,15 @@ impl Store {
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(failed)?;
+        migrate(&mut connection, MIGRATIONS)?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(failed)?;
-        migrate(&mut connection, MIGRATIONS)?;
         Ok(Self(connection))
     }
 
     /// Call once when the app starts. A run still marked running was cut off.
     /// It is uncertain when it may have changed something, and it is never resent.
-    // shortcut: assumes one app window at a time; add a single instance lock before installer release.
     pub fn recover(&self) -> io::Result<usize> {
         self.0.execute(
             "UPDATE command_requests SET status = CASE status WHEN 'pending' THEN 'expired' ELSE 'interrupted' END,
@@ -872,6 +948,34 @@ impl Store {
             .map_err(failed)
     }
 
+    /// Deletes everything saved for a folder: its chats, their evidence, command
+    /// records, instructions and notes. Refused while a chat there is working.
+    pub fn delete_project_data(&self, path: &str) -> io::Result<()> {
+        let working: bool = self
+            .0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE project = ?1 AND status = 'running')",
+                [path],
+                |row| row.get(0),
+            )
+            .map_err(failed)?;
+        if working {
+            return Err(io::Error::other(
+                "A chat in this folder is still working. Stop it first.",
+            ));
+        }
+        let change = self.0.unchecked_transaction().map_err(failed)?;
+        for table in ["runs", "command_requests"] {
+            change
+                .execute(&format!("DELETE FROM {table} WHERE project = ?1"), [path])
+                .map_err(failed)?;
+        }
+        change
+            .execute("DELETE FROM projects WHERE path = ?1", [path])
+            .map_err(failed)?;
+        change.commit().map_err(failed)
+    }
+
     /// Last opened first.
     pub fn projects(&self) -> io::Result<Vec<Value>> {
         let mut query = self
@@ -946,10 +1050,17 @@ impl Store {
             .map_err(failed)
     }
 
-    /// Takes history saved by earlier versions, newest first. Known IDs are left alone
+    /// Takes WebView history once, newest first. Known IDs are left alone
     /// and nothing imported is ever treated as still running.
     pub fn import(&mut self, tasks: &[Value]) -> io::Result<()> {
         let change = self.0.transaction().map_err(failed)?;
+        let first_import = change
+            .execute("INSERT OR IGNORE INTO legacy_history_import VALUES (1)", [])
+            .map_err(failed)?;
+        if first_import == 0 {
+            return Ok(());
+        }
+
         for task in tasks.iter().rev() {
             let text = |name: &str| task[name].as_str().unwrap_or_default();
             let (id, mut status) = (text("id"), text("status"));
@@ -960,17 +1071,31 @@ impl Store {
                 status = "interrupted";
             }
             let chat = task["chat"].as_str().unwrap_or(id);
+            if !text("project").is_empty() {
+                change
+                    .execute(
+                        "INSERT OR IGNORE INTO projects (path, opened) VALUES (?1, ?2)",
+                        params![text("project"), task["started"].as_i64().unwrap_or(0)],
+                    )
+                    .map_err(failed)?;
+            }
             let decisions = task.get("decisions").cloned().unwrap_or(json!({}));
+            let steps: Vec<_> = task["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
             change
                 .execute(
                     "INSERT OR IGNORE INTO runs (id, chat, provider, account, model, effort, project, prompt, \
-                     output, session, error, status, started, ended, decisions) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                     output, session, error, status, started, ended, decisions, steps) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         id, chat, text("provider"), text("account"), text("model"), text("effort"),
                         text("project"), text("prompt"), text("output"), text("session"),
                         text("error"), status, task["started"].as_i64(), task["ended"].as_i64(),
-                        decisions.to_string()
+                        decisions.to_string(), json!(steps).to_string()
                     ],
                 )
                 .map_err(failed)?;
@@ -995,5 +1120,97 @@ mod tests {
             .unwrap();
         assert_eq!(kept, 7);
         assert!(migrate(&mut db, &next[..1]).is_err());
+    }
+
+    fn upgrade_database(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "messy-bun-upgrade-{name}-{}.db",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn all_previous_schemas_upgrade_and_keep_history_on_disk() {
+        let schema = |connection: &Connection| {
+            connection
+                .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let fresh = Store::open(Path::new(":memory:")).unwrap();
+        for version in 1..MIGRATIONS.len() {
+            let path = upgrade_database(&version.to_string());
+            let _ = std::fs::remove_file(&path);
+            let mut old = Connection::open(&path).unwrap();
+            migrate(&mut old, &MIGRATIONS[..version]).unwrap();
+            old.execute_batch(
+                r#"INSERT INTO projects VALUES ('C:\work', 'Keep history', 1);
+                 WITH RECURSIVE sample(n) AS (
+                     VALUES (1) UNION ALL SELECT n + 1 FROM sample WHERE n < 12000
+                 )
+                 INSERT INTO runs (id, chat, provider, account, project, prompt,
+                                   output, session, status, decisions)
+                 SELECT n, 'chat-' || n, 'claude', 'work', 'C:\work', 'Question ' || n,
+                        'Answer ' || n || hex(zeroblob(1024)), 'session-' || n, 'completed',
+                        '{"0":{"kept":false}}'
+                 FROM sample;"#,
+            )
+            .unwrap();
+            drop(old);
+
+            for _ in 0..2 {
+                let upgraded = Store::open(&path).unwrap();
+                assert_eq!(schema(&upgraded.0), schema(&fresh.0));
+                assert_eq!(upgraded.instructions(r"C:\work").unwrap(), "Keep history");
+                let tasks = upgraded.tasks().unwrap();
+                assert_eq!(tasks.len(), 12000);
+                for (task, n) in tasks.iter().zip((1..=12000).rev()) {
+                    assert_eq!(task["id"], n.to_string());
+                    assert_eq!(task["prompt"], format!("Question {n}"));
+                    assert_eq!(task["session"], format!("session-{n}"));
+                    assert_eq!(task["output"], format!("Answer {n}{}", "0".repeat(2048)));
+                    assert_eq!(task["decisions"], json!({"0": {"kept": false}}));
+                    assert_eq!(task["steps"], json!([]));
+                }
+                let issues: i64 = upgraded
+                    .0
+                    .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(issues, 0);
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn refusing_a_newer_database_leaves_the_file_unchanged() {
+        let path = upgrade_database("newer");
+        let _ = std::fs::remove_file(&path);
+        let newer = Connection::open(&path).unwrap();
+        newer
+            .execute_batch(
+                "CREATE TABLE future (payload TEXT); INSERT INTO future VALUES ('preserve');",
+            )
+            .unwrap();
+        newer
+            .pragma_update(None, "user_version", MIGRATIONS.len() + 1)
+            .unwrap();
+        drop(newer);
+        let before = std::fs::read(&path).unwrap();
+
+        let error = Store::open(&path)
+            .err()
+            .expect("newer schema must be refused");
+        assert!(error.to_string().contains("newer Messy Bun"));
+        assert!(
+            std::fs::read(&path).unwrap() == before,
+            "newer database changed"
+        );
+        std::fs::remove_file(path).unwrap();
     }
 }

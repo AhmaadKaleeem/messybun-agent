@@ -72,7 +72,7 @@ fn old_chats_are_imported_once_and_decisions_and_deletion_are_kept() {
         json!({"id": "new", "chat": "old", "provider": "codex", "account": "default", "project": "p",
             "prompt": "second", "status": "running", "started": 2}),
         json!({"id": "old", "provider": "codex", "account": "default", "project": "p",
-            "prompt": "first", "status": "completed", "output": "hi", "decisions": {"0": {"kept": false}}}),
+            "prompt": "first", "status": "completed", "output": "hi", "steps": ["Reading notes.txt"], "decisions": {"0": {"kept": false}}}),
         json!({"id": "bad", "status": "nonsense"}),
     ];
     let mut store = Store::open(&path).unwrap();
@@ -80,15 +80,18 @@ fn old_chats_are_imported_once_and_decisions_and_deletion_are_kept() {
     store.decide("new", &json!({"1": {"kept": false}})).unwrap();
     store.import(&old).unwrap();
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let mut store = Store::open(&path).unwrap();
     let tasks = store.tasks().unwrap();
     assert_eq!(tasks.len(), 2);
+    assert_eq!(store.projects().unwrap().len(), 1);
     assert_eq!(tasks[0]["id"], "new");
     assert_eq!(tasks[0]["status"], "interrupted");
     assert_eq!(tasks[0]["decisions"]["1"]["kept"], false);
     assert_eq!(tasks[1]["chat"], "old");
+    assert_eq!(tasks[1]["steps"], json!(["Reading notes.txt"]));
     assert_eq!(tasks[1]["decisions"]["0"]["kept"], false);
     store.delete_chat("old").unwrap();
+    store.import(&old).unwrap();
     assert!(store.tasks().unwrap().is_empty());
 }
 
@@ -111,6 +114,47 @@ fn projects_and_their_instructions_survive_restart() {
     assert_eq!(projects[0]["path"], "C:\\a");
     assert_eq!(store.instructions("C:\\a").unwrap(), "Use tabs.");
     assert_eq!(store.instructions("C:\\unknown").unwrap(), "");
+}
+
+#[test]
+fn deleting_a_folder_removes_its_saved_data_only_and_not_while_a_chat_works() {
+    let store = Store::open(&database("delete-folder")).unwrap();
+    store.set_instructions("C:\\a", "Use tabs.").unwrap();
+    store.open_project("C:\\b").unwrap();
+    for (id, chat, project) in [("1", "c1", "C:\\a"), ("2", "c2", "C:\\b")] {
+        store
+            .begin(&NewRun {
+                id,
+                chat,
+                provider: "claude",
+                account: "default",
+                model: "",
+                effort: "",
+                project,
+                prompt: "hi",
+                may_write: false,
+            })
+            .unwrap();
+    }
+    assert!(store.delete_project_data("C:\\a").is_err());
+    store.finish("1", "completed", "", "", "").unwrap();
+    store.delete_project_data("C:\\a").unwrap();
+    store.delete_project_data("C:\\never").unwrap();
+    let paths: Vec<_> = store
+        .projects()
+        .unwrap()
+        .iter()
+        .map(|p| p["path"].clone())
+        .collect();
+    assert_eq!(paths, ["C:\\b"]);
+    assert_eq!(store.instructions("C:\\a").unwrap(), "");
+    let chats: Vec<_> = store
+        .tasks()
+        .unwrap()
+        .iter()
+        .map(|t| t["project"].clone())
+        .collect();
+    assert_eq!(chats, ["C:\\b"]);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Claude Code print mode, one read-only turn per process.
+//! Claude Code print mode, one turn per process.
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::process::Stdio;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
+use crate::checkpoints::UNSAVED_SECRETS;
 use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, step};
 use crate::process::{Spec, error_tail, start};
 
@@ -25,6 +26,38 @@ const READ_ONLY_ARGS: &[&str] = &[
     "--permission-mode",
     "dontAsk",
 ];
+
+/// For a person who lets Claude Code change files. `--restricted` keeps the file tools in the
+/// working directory, through links too, and holds back git, tool and editor settings. No tool
+/// here runs a program.
+const EDIT_ARGS: &[&str] = &[
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--restricted",
+    "--tools",
+    "Read,Glob,Grep,Edit,Write",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "acceptEdits",
+];
+
+/// The command line for one turn.
+pub fn turn_args(edits: bool) -> Vec<String> {
+    let base = if edits { EDIT_ARGS } else { READ_ONLY_ARGS };
+    let mut args: Vec<String> = base.iter().map(|arg| (*arg).to_owned()).collect();
+    if edits {
+        let deny: Vec<String> = UNSAVED_SECRETS
+            .iter()
+            .map(|name| format!("Edit(**/{name})"))
+            .collect();
+        args.push("--disallowedTools".to_owned());
+        args.push(deny.join(","));
+    }
+    args
+}
 
 /// Control requests only. No prompt is sent, so no model turn is used.
 const CONTROL_ARGS: &[&str] = &[
@@ -215,7 +248,7 @@ pub async fn inspect(
     if prompt.trim().is_empty() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Prompt is empty"));
     }
-    let mut spec = spec(executable, home, workspace).args(READ_ONLY_ARGS.iter().copied());
+    let mut spec = spec(executable, home, workspace).args(turn_args(options.edits));
     if let Some(model) = &options.model {
         spec = spec.args(["--model", model]);
     }
@@ -286,6 +319,10 @@ pub async fn read_stream(
                         Some("Read") => {
                             let file = text("file_path").rsplit(['/', '\\']).next();
                             step("Reading", file.unwrap_or_default())
+                        }
+                        Some("Edit" | "Write") => {
+                            let file = block["input"]["file_path"].as_str();
+                            step("Editing", file.unwrap_or_default())
                         }
                         Some("Glob") => step("Looking for", text("pattern")),
                         Some("Grep") => step("Searching for", text("pattern")),

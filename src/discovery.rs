@@ -26,18 +26,29 @@ impl Tool {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Git => "git",
-            Self::Winget => "winget",
+            Self::Winget => "winget.exe",
         }
     }
 
     /// Arguments for winget. The licence questions are left for the person to answer.
-    pub fn install_args(self) -> Option<[&'static str; 6]> {
+    pub fn install_args(self) -> Option<[&'static str; 10]> {
         let id = match self {
             Self::Codex => "OpenAI.Codex",
             Self::Claude => "Anthropic.ClaudeCode",
             Self::Git | Self::Winget => return None,
         };
-        Some(["install", "--id", id, "--exact", "--source", "winget"])
+        Some([
+            "install",
+            "--id",
+            id,
+            "--exact",
+            "--source",
+            "winget",
+            "--scope",
+            "user",
+            "--interactive",
+            "--no-upgrade",
+        ])
     }
 
     fn missing(self) -> &'static str {
@@ -96,14 +107,33 @@ pub fn find(tool: Tool) -> io::Result<PathBuf> {
 pub async fn version(executable: &Path) -> io::Result<String> {
     let mut run = start(&Spec::new(executable, env::temp_dir()).args(["--version"]))?;
     drop(run.stdin()?);
-    let mut output = run.stdout()?.take(4096);
+    const LIMIT: usize = 4096;
+    let mut output = run.stdout()?.take(LIMIT as u64 + 1);
+    let mut errors = run.stderr()?;
     let mut reply = Vec::new();
-    run.finish(
-        "Version check",
-        Some(Duration::from_secs(15)),
-        output.read_to_end(&mut reply),
-    )
-    .await?;
+    let status = tokio::time::timeout(Duration::from_secs(15), async {
+        let read_version = async {
+            output.read_to_end(&mut reply).await?;
+            if reply.len() > LIMIT {
+                return Err(io::Error::other(
+                    "The tool reported too much version output",
+                ));
+            }
+            Ok(())
+        };
+        let mut discard = tokio::io::sink();
+        let (_, _, status) = tokio::try_join!(
+            read_version,
+            tokio::io::copy(&mut errors, &mut discard),
+            run.wait()
+        )?;
+        Ok::<_, io::Error>(status)
+    })
+    .await
+    .map_err(|_| io::Error::new(ErrorKind::TimedOut, "Version check timed out"))??;
+    if !status.success() {
+        return Err(io::Error::other(format!("Version check failed ({status})")));
+    }
     String::from_utf8_lossy(&reply)
         .lines()
         .map(str::trim)

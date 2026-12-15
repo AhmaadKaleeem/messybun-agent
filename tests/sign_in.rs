@@ -42,6 +42,23 @@ async fn codex_opens_the_page_and_waits_for_the_matching_result() {
     assert_eq!(error.to_string(), "Codex did not sign in. Not completed");
 }
 
+#[tokio::test]
+async fn a_sign_in_without_an_attempt_id_does_not_open_the_browser() {
+    let replies = format!(
+        "{}\n{}\n{}\n",
+        r#"{"id":1,"result":{}}"#,
+        format_args!(r#"{{"id":2,"result":{{"type":"chatgpt","authUrl":"{PAGE}"}}}}"#),
+        r#"{"method":"account/login/completed","params":{"success":true}}"#,
+    );
+    let mut opened = false;
+    let result = codex::sign_in_exchange(BufReader::new(replies.as_bytes()), Vec::new(), |_| {
+        opened = true;
+    })
+    .await;
+    assert!(result.is_err());
+    assert!(!opened);
+}
+
 #[test]
 fn claude_status_says_when_use_is_billed_to_a_key() {
     let state = |status| claude::state_label(&status);

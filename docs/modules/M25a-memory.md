@@ -1,6 +1,6 @@
 # M25a Basic project memory
 
-Status: **fixture-tested.** MVP 1.
+Release: MVP 1. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 The project's Instructions box (M03) holds notes and decisions the person wrote. It can be read, edited and cleared, is stored in `messy-bun.db` (16 KiB limit) and is put in front of every question in that project. No second store was added. Nothing is written to it automatically.
 

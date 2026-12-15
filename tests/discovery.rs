@@ -34,5 +34,37 @@ fn only_the_two_providers_can_be_installed_and_from_fixed_packages() {
     assert_eq!(id(Tool::Git), None);
     assert_eq!(id(Tool::Winget), None);
     let args = Tool::Codex.install_args().unwrap();
+    assert!(args.windows(2).any(|pair| pair == ["--scope", "user"]));
+    assert!(args.contains(&"--interactive") && args.contains(&"--no-upgrade"));
     assert!(!args.iter().any(|arg| arg.starts_with("--accept")));
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn a_failed_version_command_cannot_report_a_version() {
+    let folder = std::env::temp_dir().join(format!("messy-bun-bad-version-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let executable = folder.join("codex.cmd");
+    fs::write(
+        &executable,
+        "@echo off\r\necho codex-cli 9.9.9\r\nexit /b 5\r\n",
+    )
+    .unwrap();
+    let result = version(&executable).await;
+    fs::remove_file(executable).unwrap();
+    fs::remove_dir(folder).unwrap();
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "requires Codex, Claude Code, Git and WinGet on this Windows machine"]
+async fn installed_tools_report_their_versions() {
+    for tool in [Tool::Codex, Tool::Claude, Tool::Git, Tool::Winget] {
+        let executable = messy_bun::discovery::find(tool).unwrap();
+        assert!(executable.is_absolute());
+        let reported = version(&executable).await.unwrap();
+        assert!(reported.contains(|c: char| c.is_ascii_digit()));
+        println!("{tool:?}: {reported}");
+    }
 }

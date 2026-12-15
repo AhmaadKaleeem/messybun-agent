@@ -59,6 +59,10 @@ pub async fn sign_in_exchange(
     )
     .await?;
     let started = receive(&mut input, 2, |_| Ok(())).await?;
+    let login_id = started["loginId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| io::Error::other("Codex did not identify the sign in attempt."))?;
     let url = started["authUrl"]
         .as_str()
         .filter(|url| sign_in_page(url))
@@ -67,7 +71,7 @@ pub async fn sign_in_exchange(
     loop {
         let message = read_message(&mut input).await?;
         if message["method"] != "account/login/completed"
-            || message["params"]["loginId"] != started["loginId"]
+            || message["params"]["loginId"].as_str() != Some(login_id)
         {
             continue;
         }
@@ -245,6 +249,8 @@ pub struct TurnOptions {
     pub effort: Option<String>,
     /// The provider's own session to continue. `None` starts a new one.
     pub resume: Option<String>,
+    /// Let the provider change files itself. Off unless the person turned it on.
+    pub edits: bool,
 }
 
 /// What a running turn reports as it goes.
@@ -330,6 +336,12 @@ pub async fn run_read_only_turn(
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
             "Inspection prompt is empty",
+        ));
+    }
+    if options.edits {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Codex cannot change files directly yet.",
         ));
     }
     if initialize_and_read_account(&mut input, &mut output).await?

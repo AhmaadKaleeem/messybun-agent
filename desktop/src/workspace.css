@@ -297,6 +297,9 @@ dialog.instructions :is(textarea, input):focus-visible { outline: 0; border-colo
 dialog.instructions .quiet { font-size: 13px; }
 dialog.instructions .actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .turn > .quiet-btn { margin-left: -10px; }
+.changed { margin: 0 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+.changed p { margin: 0 0 4px; color: var(--muted); }
+.changed ul { margin: 0; padding: 0; list-style: none; }
 .steps { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 .steps summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .steps ol { margin: 6px 0 0; padding-left: 22px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
@@ -312,6 +315,11 @@ dialog.instructions .actions { display: flex; justify-content: flex-end; gap: 8p
 .history .changes { width: 100%; display: grid; gap: 6px; justify-items: start; padding: 4px 0 6px 12px; border-left: 2px solid var(--line); }
 .history .changes label { display: flex; align-items: flex-start; gap: 8px; }
 .history .changes input { margin-top: 4px; accent-color: var(--accent); }
+.commands pre { overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.commands pre.output { max-height: 35vh; }
+.commands input, .commands code { font-family: Consolas, monospace; }
+.commands .ask { display: grid; gap: 10px; }
+.commands p:empty { display: none; }
 dialog.instructions p[role="status"]:empty { position: absolute; }
 dialog.instructions textarea { min-height: 10em; field-sizing: fixed; }
 /* Focus moved there by the app, not by the keyboard: no ring around a heading. */
@@ -335,3 +343,16 @@ h1[tabindex="-1"]:focus { outline: 0; }
 .commits .diff { width: 100%; max-height: 240px; overflow: auto; line-height: 20px; }
 
 .signin .again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+nav .env h2 { display: flex; align-items: center; gap: 2px; min-height: 32px; margin: 14px -8px 2px; padding: 0 4px 0 8px; border-radius: 8px; }
+nav .env h2:hover, nav .env h2:focus-within { background: var(--raise); }
+nav .env-name { all: unset; box-sizing: border-box; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font: italic 400 15px/32px var(--serif); color: var(--muted); }
+nav .env:hover .env-name, nav .env[aria-current="true"] .env-name, nav .env-name:focus-visible { color: var(--text); }
+nav .env-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+nav .env-act { all: unset; box-sizing: border-box; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+nav .env-act svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+nav .env-act:hover { background: var(--bg); color: var(--text); }
+nav .env-act:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+nav .env-remove { opacity: 0; }
+nav .env h2:hover .env-remove, nav .env h2:focus-within .env-remove { opacity: 1; }
+@media (hover: none) { nav .env-remove { opacity: 1; } }

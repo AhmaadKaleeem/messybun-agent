@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use messy_bun::codex::{TurnOptions, Update};
 use messy_bun::discovery::{self, Tool};
 use messy_bun::git::Repo;
 use messy_bun::store::{ExecutionEvidence, NewRun, Store};
-use messy_bun::{claude, codex, edits};
+use messy_bun::{claude, codex, commands, edits};
 use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -22,8 +23,16 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 struct Runs(Mutex<HashMap<String, oneshot::Sender<()>>>);
 
+#[derive(Default)]
+struct Installer(tokio::sync::Mutex<()>);
+
 /// The history database, or why it could not be opened. No run starts without it.
-struct Db(Result<Mutex<Store>, String>);
+struct Db(Result<OpenHistory, String>);
+
+struct OpenHistory {
+    store: Mutex<Store>,
+    _lock: File,
+}
 
 impl Db {
     fn open(app: &AppHandle) -> Self {
@@ -31,15 +40,36 @@ impl Db {
             .path()
             .app_data_dir()
             .map_err(|_| "Could not find the app data folder.".to_owned())
-            .and_then(|folder| Store::open(&folder.join("messy-bun.db")).map_err(text))
-            .and_then(|store| store.recover().map(|_| Mutex::new(store)).map_err(text));
+            .and_then(|folder| Self::open_folder(&folder));
         Self(store)
+    }
+
+    fn open_folder(folder: &Path) -> Result<OpenHistory, String> {
+        std::fs::create_dir_all(folder).map_err(text)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(folder.join("messy-bun.db.lock"))
+            .map_err(text)?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => "History is open in another Messy Bun window.".to_owned(),
+            TryLockError::Error(error) => text(error),
+        })?;
+        let store = Store::open(&folder.join("messy-bun.db")).map_err(text)?;
+        store.recover().map_err(text)?;
+        Ok(OpenHistory {
+            store: Mutex::new(store),
+            _lock: lock,
+        })
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Store>, String> {
         self.0
             .as_ref()
             .map_err(Clone::clone)?
+            .store
             .lock()
             .map_err(|_| "History is unavailable.".to_owned())
     }
@@ -90,6 +120,7 @@ fn options(model: Option<String>, effort: Option<String>) -> Result<TurnOptions,
         model,
         effort,
         resume: None,
+        edits: false,
     })
 }
 
@@ -163,7 +194,12 @@ fn open_sign_in(url: String) -> Result<(), String> {
     if !codex::sign_in_page(&url) {
         return Err("That is not a sign in page.".to_owned());
     }
-    std::process::Command::new("rundll32")
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("Could not find the Windows browser launcher.")?;
+    std::process::Command::new(system.join("System32/rundll32.exe"))
+        .current_dir(std::env::temp_dir())
         .args(["url.dll,FileProtocolHandler", &url])
         .spawn()
         .map(|_| ())
@@ -211,7 +247,8 @@ async fn sign_in(
 
 /// Runs the official winget package in a window the person can read and close.
 #[tauri::command]
-fn install_tool(provider: String) -> Result<(), String> {
+async fn install_tool(provider: String, installer: State<'_, Installer>) -> Result<(), String> {
+    let _active = installer.0.try_lock().map_err(|_| "An installation is already running.")?;
     let tool = match Provider::parse(&provider).map_err(text)? {
         Provider::Codex => Tool::Codex,
         Provider::Claude => Tool::Claude,
@@ -220,12 +257,15 @@ fn install_tool(provider: String) -> Result<(), String> {
         .install_args()
         .ok_or("That cannot be installed here.")?;
     let winget = discovery::find(Tool::Winget).map_err(text)?;
-    // `cmd /K` keeps the window open so an error can still be read.
-    let mut command = std::process::Command::new("cmd");
-    command.arg("/K").arg(winget).args(args);
+    let mut command = tokio::process::Command::new(winget);
+    command.args(args).current_dir(std::env::temp_dir());
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x10); // CREATE_NEW_CONSOLE
-    command.spawn().map(|_| ()).map_err(text)
+    command.creation_flags(0x10); // CREATE_NEW_CONSOLE
+    let status = command.status().await.map_err(text)?;
+    if !status.success() {
+        return Err(format!("Windows could not finish the installation ({status})."));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -290,11 +330,16 @@ async fn run_task(
     effort: Option<String>,
     project: String,
     prompt: String,
+    edits: bool,
     on_output: Channel<String>,
     on_step: Channel<String>,
 ) -> Result<String, String> {
     let (provider, home) = profile(&app, &provider, &account)?;
+    if edits && !matches!(provider, Provider::Claude) {
+        return Err("Only Claude Code can change files itself for now.".to_owned());
+    }
     let mut options = options(model, effort)?;
+    options.edits = edits;
     let path = Path::new(&project)
         .canonicalize()
         .map_err(|_| "Could not open that project folder.".to_owned())?;
@@ -310,8 +355,7 @@ async fn run_task(
         effort: options.effort.as_deref().unwrap_or_default(),
         project: &project,
         prompt: &question,
-        // Providers are read-only until M16 and M14 are qualified.
-        may_write: false,
+        may_write: edits,
     };
     let (instructions, continuation) = {
         let store = db.lock()?;
@@ -374,7 +418,20 @@ async fn run_task(
             });
         }
     };
+    // Set once the folder has been saved, so what changed can be listed afterwards.
+    let mut before = None;
     let run = async {
+        if edits {
+            // Nothing may change unless the folder could be saved first.
+            let history = app.state::<History>();
+            let _turn = history.0.lock().await;
+            let saved = checkpoints(&app, &project)
+                .await
+                .map_err(std::io::Error::other)?
+                .save("Before Claude Code changes files")
+                .await?;
+            before = Some(saved.id);
+        }
         match provider {
             Provider::Codex => {
                 let executable = discovery::find(Tool::Codex)?;
@@ -415,10 +472,51 @@ async fn run_task(
         Err(error) if error == "cancelled" => ("cancelled", "", ""),
         Err(error) => ("failed", "", error.as_str()),
     };
+    if let Some(before) = before {
+        for line in changed_since(&app, &project, &before).await {
+            let _ = on_step.send(line.clone());
+            steps.push(line);
+        }
+        db.lock()?.steps(&id, &steps).map_err(text)?;
+    }
     db.lock()?
         .finish(&id, status, &output, session, error)
         .map_err(text)?;
     result
+}
+
+/// One plain line for each file that differs from the checkpoint, whoever changed it.
+async fn changed_since(app: &AppHandle, project: &str, id: &str) -> Vec<String> {
+    const SHOWN: usize = 50;
+    let history = app.state::<History>();
+    let _turn = history.0.lock().await;
+    let changes = match checkpoints(app, project).await {
+        Ok(folder) => folder.compare(id).await.map_err(text),
+        Err(error) => Err(error),
+    };
+    let Ok(changes) = changes else {
+        return vec!["Changed files could not be listed. Open History to check.".to_owned()];
+    };
+    let mut lines: Vec<String> = changes
+        .iter()
+        .take(SHOWN)
+        .map(|change| {
+            let verb = match change["change"].as_str() {
+                Some("added") => "Added",
+                Some("removed") => "Removed",
+                _ => "Changed",
+            };
+            let path = change["path"].as_str().unwrap_or_default();
+            format!("{verb} {}", path.replace(char::is_control, ""))
+        })
+        .collect();
+    if changes.len() > SHOWN {
+        lines.push(format!(
+            "Changed {} more files. Open History to see them.",
+            changes.len() - SHOWN
+        ));
+    }
+    lines
 }
 
 #[tauri::command]
@@ -459,6 +557,24 @@ fn open_project(db: State<'_, Db>, path: String) -> Result<(), String> {
         return Err("Could not open that project folder.".to_owned());
     }
     db.lock()?.open_project(&path).map_err(text)
+}
+
+/// Deletes what Messy Bun saved for a folder: chats, instructions and notes, and its
+/// version history. The folder itself is never touched.
+#[tauri::command]
+async fn delete_project(
+    app: AppHandle,
+    db: State<'_, Db>,
+    history: State<'_, History>,
+    path: String,
+) -> Result<(), String> {
+    let _one_at_a_time = history.0.lock().await;
+    db.lock()?.delete_project_data(&path).map_err(text)?;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "Could not find the app data folder.".to_owned())?;
+    messy_bun::checkpoints::forget(&data, Path::new(&path)).map_err(text)
 }
 
 #[tauri::command]
@@ -550,6 +666,83 @@ async fn restore_checkpoint(
         .await
         .map_err(text)?;
     Ok(serde_json::json!({ "files": done.files, "skipped": not_covered(done.skipped) }))
+}
+
+const NO_SANDBOX: &str = "Set up Codex's protected mode first. Open Codex on this computer and let it set up the Windows sandbox.";
+
+#[tauri::command]
+fn request_command(db: State<'_, Db>, project: String, line: String) -> Result<Value, String> {
+    db.lock()?
+        .request_person_command(&project, line.trim())
+        .map_err(text)
+}
+
+#[tauri::command]
+fn list_commands(db: State<'_, Db>, project: String) -> Result<Vec<Value>, String> {
+    db.lock()?.command_requests(&project).map_err(text)
+}
+
+#[tauri::command]
+fn deny_command(db: State<'_, Db>, id: String) -> Result<(), String> {
+    db.lock()?
+        .decide_person_command(&id, false)
+        .map(drop)
+        .map_err(text)
+}
+
+/// Runs a command the person has just approved, inside the sandbox, after a checkpoint.
+/// `cancel_task` with the request's ID stops it.
+#[tauri::command]
+async fn run_command(
+    app: AppHandle,
+    runs: State<'_, Runs>,
+    db: State<'_, Db>,
+    history: State<'_, History>,
+    id: String,
+    project: String,
+    on_output: Channel<String>,
+) -> Result<Value, String> {
+    if !commands::set_up() {
+        return Err(NO_SANDBOX.to_owned());
+    }
+    let codex = discovery::find(Tool::Codex).map_err(text)?;
+    {
+        let _one = history.0.lock().await;
+        // No checkpoint, no command. It also refuses a drive or the home folder.
+        checkpoints(&app, &project)
+            .await?
+            .save("Before a command")
+            .await
+            .map_err(text)?;
+    }
+    let (folder, line) = db.lock()?.decide_person_command(&id, true).map_err(text)?;
+    let (cancel, cancelled) = oneshot::channel();
+    runs.0
+        .lock()
+        .map_err(|_| "Run state is unavailable.")?
+        .insert(id.clone(), cancel);
+    let spec = commands::sandboxed(&codex, Path::new(&folder), &line);
+    // Dropping the run kills the command and everything it started.
+    let result = tokio::select! {
+        result = commands::run(&spec, |output| {
+            let _ = on_output.send(output.to_owned());
+        }) => result.map_err(text),
+        _ = cancelled => Err("cancelled".to_owned()),
+    };
+    if let Ok(mut active) = runs.0.lock() {
+        active.remove(&id);
+    }
+    let (status, code) = match &result {
+        Ok(code) if *code == Some(0) => ("completed", *code),
+        Ok(code) => ("failed", *code),
+        Err(error) if error == "cancelled" => ("cancelled", None),
+        Err(_) => ("failed", None),
+    };
+    db.lock()?.finish_command(&id, status, code).map_err(text)?;
+    match result {
+        Err(error) if error != "cancelled" => Err(error),
+        _ => Ok(serde_json::json!({ "status": status, "exitCode": code })),
+    }
 }
 
 // The person's own repository. These share the history lock, so a checkpoint and a commit never overlap.
@@ -739,6 +932,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Runs::default())
+        .manage(Installer::default())
         .manage(History::default())
         .setup(|app| {
             let db = Db::open(app.handle());
@@ -770,6 +964,10 @@ fn main() {
             claude_overview,
             codex_usage,
             git_available,
+            request_command,
+            list_commands,
+            deny_command,
+            run_command,
             run_task,
             cancel_task,
             apply_change,
@@ -780,6 +978,7 @@ fn main() {
             delete_chat,
             list_projects,
             open_project,
+            delete_project,
             set_instructions
         ])
         .run(tauri::generate_context!())

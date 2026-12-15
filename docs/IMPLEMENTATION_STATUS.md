@@ -1,41 +1,80 @@
 # Implementation status
 
-Statuses: Planned, Implemented, Fixture-tested, Live-qualified, Accepted, Blocked. Last updated 2026-12-15. MVP 1 scope was approved 2026-12-14 ([PRD.md](PRD.md)). M01 is live-qualified on Windows. The foundation milestone is in progress.
+The only record of what is built and verified. What each module owns and how it is accepted is in [MODULES.md](MODULES.md). Last updated 2026-12-16.
 
-| Capability | Status | Evidence and limits |
-|---|---|---|
-| M01 process supervision | Live-qualified (Claude Code and Codex) | 11 real-process tests on Windows 11, including isolation between concurrent runs. Signed-in live Stop passed for both adapters. [Spec](modules/M01-core.md). |
-| M32 runtime discovery | Fixture-tested | `tests/discovery.rs`. Live adapter checks found Claude Code and Codex 0.177.4 through the npm shim. [Spec](modules/M32-discovery.md). |
-| M03 projects | Fixture-tested | `tests/store.rs`. Saved folders, per folder instructions, follow-up guard. [Spec](modules/M03-projects.md). |
-| M16 version history | Fixture-tested with real Git | Save, compare, restore. Not tried inside the built app. [Spec](modules/M16-checkpoints.md). |
-| M07 accounts | Fixture-tested | Add, rename, remove, check. Two live accounts not tried. [Spec](modules/M07-accounts.md). |
-| M25a basic project memory | Fixture-tested | Project Instructions box. [Spec](modules/M25a-memory.md). |
-| M11, M23 and M24 conversation continuity | Fixture-tested; live round trip blocked | Account-bound native handles, incremental turns, explicit project notes, file receipts and provider command exit outcomes are stored and projected. 2026-12-15 `tests/live_continuity.rs`: the Claude turn passed, the Codex turn was refused because the workspace is out of credits. File revisions, test results and the desktop walkthrough remain open. [M24 spec](modules/M24-handoffs.md). |
-| M10 steps on each turn | Fixture-tested | Files read, searches, commands. A live Claude file read was reported. [Spec](modules/M10-conversations.md). |
-| Codex read-only turn, model and effort | Live-qualified for default-model turn and Stop | `tests/live_codex_stop.rs` verified a streamed reply and live cancellation on 2026-12-15. Explicit model and effort parameters remain fixture-tested in `tests/codex_readiness.rs`. |
-| Codex model list per account | Live-qualified in core | `tests/live_codex.rs` 2026-12-15: Codex 0.177.4 from npm, 9 models with effort levels. |
-| Install a missing provider tool | Implemented | Accounts asks first, then runs the official winget package in a visible window. Screen checked with a mocked backend; a real install through the button not run. [Spec](modules/M32-discovery.md). |
-| Claude Code read-only run | Live-qualified in core; model and effort passed model only | `tests/claude_stream.rs`, `tests/live_claude.rs` (2026-12-14: question, resume, stop, model haiku). Not yet checked in the app window. |
-| Account profiles (Codex, Claude) | Fixture-tested | `tests/accounts.rs`. Two signed-in accounts never verified live. |
-| In-app sign in | Fixture-tested; Codex page reached live | No command window. Claude uses `claude auth login`. `tests/sign_in.rs`, `tests/live_sign_in.rs`. A sign in has not been completed through it. [Spec](modules/M07-accounts.md). |
-| Cancel a run | Verified in desktop | Live adapter tests passed with both providers. Codex Stop was observed in native Tauri and its processes exited. The owner confirmed Claude Code Stop in the app. |
-| M14 permissions and approvals | In progress | The prototype exercised the approval ledger. Codex read-only explicitly refuses escalation. Allow-once project execution, scope rules and workspace enforcement still need qualification. [Spec](modules/M14-permissions.md). |
-| Chats, follow-ups, search | Implemented | `src/tasks.check.ts`. The renderer keeps a conversation ID across provider choices, and the core constructs bounded context from stored records. |
-| M31 storage and M26 recovery foundation | Fixture-tested | `tests/store.rs`. Runs recorded before start, cut off runs marked, old WebView chats imported once. The built app starts and creates the database. Kill during a live turn not checked. [Spec](modules/M31-storage.md). |
-| Proposed changes: review, keep, undo | Fixture-tested | `tests/edits.rs`, `desktop/src/edits.check.ts`. Providers stay read-only; the app writes after the user presses Keep. Not tried with a live model, so whether models follow the block format is unknown. |
-| Workspace UI (The Page) | Implemented | Rebuilt 2026-12-14 to the owner's chosen mockup `.impeccable/mocks/round2/1.png`. Screenshots 1440, 1280 and 430 with a mocked backend in `.impeccable/review/g-*.png`. Interaction guard passes in full, composer 91px at 430 wide (target under 135). The new title bar buttons and window dragging are not yet checked by hand in the Tauri window. |
-| Antigravity | Planned | Workspace-write stays blocked. |
-| Account limits and models (M09 part) | Claude live-qualified in core, Codex usage fixture-tested | Claude CLI reported plan, four models and two windows. The Codex App Server adapter reads account usage without starting a model turn. The live comparison for Codex remains open. [Spec](modules/M09-quota.md). |
-| M17 offline commits | Fixture-tested with real Git | `tests/git.rs`: only ticked files committed, refused hook leaves staging alone, one file put back, larger repository refused. Commits view screenshots with a mocked backend; not yet used in the app window. Branches, merge review, stash, remotes and GitHub not built. [Spec](modules/M17-git.md). |
-| Terminal, workflows, routing, remote access | Planned | See `docs/FEATURE_PARITY.md`. |
+Basis: the module audit of 2026-12-15 comes from the code and from earlier verification evidence, not from a fresh test run of each capability. Later rows that name a new test were run on that date.
+
+## Levels
+
+| Level | Meaning |
+|---|---|
+| Implemented | Code exists, behaviour is not proved by a test |
+| Fixture-tested | Tested with recorded or fake input, or a fake backend for screens |
+| Integration-tested | Tested with real local processes, Git, files or database, without a signed-in provider |
+| Live-qualified | Checked with a signed-in provider or in the real desktop app on this computer |
+| Accepted | The owner confirmed it against the module's criteria |
+| Not built | No code |
+
+A level belongs to one capability, never to a whole module. **No module is Accepted.**
+
+## MVP 1
+
+| Module | Capability | Level | Not built or not verified |
+|---|---|---|---|
+| M01 | Start, stream, stop and clean up provider processes | Live-qualified | Windows MVP 1 criteria passed on 2026-12-16. Live desktop shutdown and recovery belong to M26. Background execution belongs to MVP 2. [Evidence](modules/M01-core.md#windows-mvp-1-closeout) |
+| M31 | History, settings and legacy chat migration | Live-qualified | Windows MVP 1 verified on 2026-12-16 with an isolated desktop profile and large on-disk fixtures. [Evidence](modules/M31-storage.md#windows-mvp-1-verification) |
+| M02 | Window, chat, accounts, history and commits screens | Fixture-tested | Settings page, terminal and agent panels, keyboard check inside the built app, title bar buttons and dragging, performance targets |
+| M03 | Saved folders, per folder instructions, follow-up guard, remove or delete a folder with confirmation, folders as environments in the left list | Integration-tested | Added 2026-12-16: remove folder, old chats' folders saved on import. Screen driven in the browser pane with fake commands. Walkthrough in the built app. [Spec](modules/M03-projects.md) |
+| M26 | Run recorded before start, cut off runs marked, no resend | Integration-tested | Killing the app during a live turn |
+| M32 | Find tools, including the npm shim | Live-qualified | 2026-12-16 on this computer: Codex, Claude Code, Git and WinGet found and versions read (`--test discovery -- --ignored`). [Spec](modules/M32-discovery.md) |
+| M32 | Install a missing tool through winget | Fixture-tested | 2026-12-16: both package IDs exist in the winget source and every flag is accepted by this winget. Accounts confirm, installing, recheck and version flow driven in the browser pane with the Tauri commands faked. A real install was not run, because both tools are already here outside winget and it would add a second copy |
+| M32 | Sign in from inside the app | Live-qualified | 2026-12-16: both real sign-ins start with an empty profile, Codex gives its official page and Claude Code waits, nothing is signed in (`--test live_sign_in -- --ignored`). Owner still has to complete a full sign in for either provider |
+| M04 | Read only turn, streaming, stop | Live-qualified | Explicit model and effort, approvals, native writes. [Spec](modules/M04-codex.md) |
+| M04 | Native skills, plugins, MCP, hooks, agents, commands | Not built | Read only settings limit them today, and this has not been checked per item |
+| M05 | Read only turn, streaming, stop, resume (model haiku) | Live-qualified | Approvals, native writes. [Spec](modules/M05-claude.md) |
+| M05 | Native skills, plugins, MCP, hooks, agents, commands | Not built | Read only turns use `--restricted` and no MCP servers, so settings file hooks, keys and MCP are not loaded |
+| M07 | Add, rename, remove and check profiles | Integration-tested | Two signed-in accounts live. [Spec](modules/M07-accounts.md) |
+| M07 | Priority, groups, project and model restrictions | Not built | |
+| M08 | Model list from the account | Live-qualified | |
+| M08 | Effort choice passed to the provider | Fixture-tested | A live run with each effort setting |
+| M10 | One transcript across providers, steps on each turn | Fixture-tested | A live Claude file read was seen. [Spec](modules/M10-conversations.md) |
+| M11 | Resume a Claude session after restart | Live-qualified | [Spec](modules/M11-sessions.md) |
+| M11 | Resume a Codex session, account-bound handles | Fixture-tested | A live Codex resume |
+| M23 | Bounded incremental context, notes, file receipts, command exit results | Integration-tested | File revisions and test results in the packet, a list of what was left out. [Spec](modules/M23-context.md) |
+| M24 | Switch provider or account in one conversation | Integration-tested | Live round trip. 2026-12-15 the Claude turn passed and the Codex turn was refused for lack of credits. [Spec](modules/M24-handoffs.md) |
+| M25 | Project instructions, decision and open requirement lines | Integration-tested | A screen for confirmed decisions, their source and revision, outdated entries. [Spec](modules/M25a-memory.md) |
+| M16 | Save, compare, restore without touching the person's Git | Integration-tested | Restore edge cases qualified 2026-12-15. Inside the built app. Line by line differences. [Spec](modules/M16-checkpoints.md) |
+| M14 | Approval ledger, one decision per exact command | Integration-tested | [Spec](modules/M14-permissions.md) |
+| M14 | Sandbox boundary and Stop for a command | Live-qualified | 2026-12-15, `cargo test --locked --test live_commands -- --ignored`. Needs Codex's protected mode |
+| M14 | Commands box: type, review, run, stop | Fixture-tested | Use in the built app |
+| M14 | Approvals asked by a provider, saved rules | Not built | |
+| M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
+| M14 | Codex changes files itself | Not built | Needs Codex credits to test |
+| M15 | Proposed changes with Keep and Undo | Integration-tested | A live model producing the change format. Delete, rename, comments, review of native writes |
+| M17 | Offline init, status, commit, history, differences, put a file back | Integration-tested | Use in the built app. Branches, stash, merge, tags, worktrees, revert, remotes, GitHub. [Spec](modules/M17-git.md) |
+| M12 | Attachments | Not built | |
+| M18 | Terminal and file explorer | Not built | |
+
+## Later modules
+
+| Module | Capability | Level | Not built or not verified |
+|---|---|---|---|
+| M09 | Claude plan, models and usage windows | Live-qualified | Comparison with the provider's own screen. [Spec](modules/M09-quota.md) |
+| M09 | Codex usage | Fixture-tested | Live comparison |
+| M06, M13, M19, M20, M21, M22, M27, M28, M29, M30 | | Not built | |
 
 ## Known limits
-- Read-only is enforced by Codex's sandbox and by Claude's restricted tool list. Neither was tested with a hostile prompt.
-- Changes are exact-text replacements; no delete or rename of files.
-- Claude limits are live-qualified in core. Codex usage is fixture-tested and needs a live desktop check. Missing values show as unknown.
+- Read only is enforced by Codex's sandbox and by Claude's restricted tool list. Neither was tested with a hostile prompt.
+- Changes are exact text replacements. No delete or rename of files.
+- Direct edits are off unless the person turns them on, and only Claude Code has them. Claude Code enforces their limits, not Windows. Files Git ignores cannot be undone.
+- An approved command can read files outside the project, though it has no network.
+- A missing usage value shows as not available.
 
-## Next task
-Rerun `tests/live_continuity.rs` when the Codex workspace has credits, then walk it in the desktop app. M14 needs the owner's choice of execution boundary for project commands before a real test command can run. Native writes stay off until then. M07 still needs a second live account check.
+## Waiting for the owner
+- A full sign in through the app, and a walkthrough in the built app, including one command run.
+- Codex credits, for the live round trip (`cargo test --locked --test live_continuity -- --ignored`).
+- A second signed-in account.
+- Agreement to Anthropic's Commercial Terms before a public release.
 
 ## Open failure
 None. The narrow composer target (under 135px at 430 wide) is met at 91px, assertion unchanged.

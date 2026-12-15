@@ -18,36 +18,9 @@ Scope is defined in [PRD.md](PRD.md). The register holds 32 IDs: the 30 named by
 | MVP 2 | M06, M09, M13, M19, M20, M21, M22, M23 (advanced context), M24 (automated handoffs), M25 (retrieval), M26 (workflows), M28, M29 (notifications), M30 |
 | After MVP 2 | M27, M29 (scheduled workflows) |
 
-## Words used for status
+## Status
 
-| Status | Meaning |
-|---|---|
-| Live | Run against a signed-in provider. See [implementation status](IMPLEMENTATION_STATUS.md) for current evidence. |
-| Fixture | Tested in Rust or TypeScript with recorded or fake input |
-| Screen | Seen working in a browser with a fake backend |
-| Written | Code exists, behaviour not tested |
-| None | Not built |
-
-## Baseline from the module register audit
-
-| Check | Result |
-|---|---|
-| `cargo fmt --check`, `cargo clippy --all-targets`, desktop clippy | Pass |
-| `cargo test --locked` | Pass (7 tests) |
-| `npm run build` and the three `*.check.ts` files | Pass |
-| Browser scripts `shoot4`, `r6`, `rename` | No exceptions |
-| Browser script `probe` | Runs, but one step looks for an old button label and is skipped |
-| Browser script `guard` | **Fails.** See below |
-| Claude Code CLI | 2.1.334 present, not signed in |
-| Codex and `agy` CLIs | Not on PATH |
-| Tauri window | Starts with `cargo run`; no feature verified inside it |
-| Installer | Never built |
-
-**Open failure: narrow composer height.** At 430px wide the composer measures 215px. The target in the first version of `guard.mjs` was under 135px. It measured 165px at that time, and the limit was later raised to 175px and then 225px so that the script passed. That hid the failure. The limit is back at 135px and the check fails until the composer is redesigned.
-
-Since that audit the composer was rebuilt and measures 91px at 430px wide, with the 135px limit unchanged.
-
-The browser scripts live in a temporary session folder, not in the repository. Moving them into the repository is part of M30.
+This register says what each module owns and how it is accepted. It holds no status. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) is the only record of what is built and verified.
 
 ## Facts that shape the reuse plan
 
@@ -88,8 +61,8 @@ Licences were identified from the top-level files and a sample of nested ones. B
 ## Group 1. Application foundation
 
 ### M01 Rust core and process supervision
+- **Background execution (MVP 2).** An authorized run can continue with the window closed, under the same supervision and limits. Owned with M29 and M28.
 - **Purpose.** Start, stream, stop and account for provider processes.
-- **Now.** Live-qualified on Windows 11 with Claude Code and Codex. Independent runs, process-tree cleanup, caller-supplied time limits and process results are covered in the [M01 specification](modules/M01-core.md).
 - **Depends on.** Nothing.
 - **Reuse.** `agent-client-protocol-schema` crate 1.24.0 (Dependency, where a provider speaks ACP). Own `src/codex.rs` and `src/claude.rs` stay.
 - **Security.** No shell string building; arguments passed as a list.
@@ -99,16 +72,15 @@ Licences were identified from the top-level files and a sample of nested ones. B
 Added to the owner's list, which names it in the foundation group but gives it no number. Most later modules depend on it.
 - **Purpose.** SQLite store for projects, sessions, accounts, runs and events.
 - **Continuity.** Persist conversation ownership, native session relationships and context frontiers. Support user-defined account policy data and optional links from development tasks to observable evidence, checkpoints and Git history as their modules land.
-- **Now.** None. Chats sit in WebView storage, newest 100 only.
 - **Depends on.** Nothing.
 - **Reuse.** `rusqlite` with bundled SQLite (Dependency). Schema ideas from `emdash/apps/emdash-desktop/src/core/services/app-db/node/schema.ts` (Port).
 - **Security.** No secrets in any table.
 - **Accept.** History and settings survive restart and a schema upgrade; old WebView chats are imported.
 
 ### M02 Desktop application shell
+- **Settings acceptance.** Every setting shown changes behaviour and survives a restart. Unbuilt sections are not shown.
+- **Targets.** WCAG 2.2 AA, startup under 5s and idle memory under 300MB are measured here before release.
 - **Purpose.** Window, layout, keyboard, panels.
-- **Now.** Screen. Design direction reopened.
-- **Missing.** Panels for history, terminal and agents; settings; checks inside the Tauri window.
 - **Depends on.** Approved design. Cross-cutting: the layout and shared components come first, and each module adds its own panel.
 - **Reuse.** Own screens (M15 review flow stays). Panel and command patterns from Happier and Emdash (Port).
 - **Security.** Agent output rendered as text only; Tauri permissions kept minimal.
@@ -116,9 +88,8 @@ Added to the owner's list, which names it in the foundation group but gives it n
 - **Settings page.** Permissions, runtime configuration, checkpoint preferences, appearance, integrations, privacy and diagnostics. Each section fills in as its module lands.
 
 ### M03 Project and environment management
+- **Worktrees.** Not needed to accept M03. Basic worktree commands belong to M17, parallel worktrees to M21 (MVP 2).
 - **Purpose.** Open, create and switch projects; choose where an agent works (folder or worktree).
-- **Now.** Screen. Folder picker with recent folders.
-- **Missing.** Saved project list, open or create, per-project instructions. Git status and worktree environments belong to M17.
 - **Depends on.** M31 only.
 - **Reuse.** `happier/apps/cli/src/scm/backends/git/operations/worktreeOperations.ts` (Node only, Port). `emdash` `features/projects` (Port). Remote environments stay hidden until M28.
 - **Security.** Paths checked in Rust; an agent cannot widen its own folder.
@@ -128,7 +99,6 @@ Added to the owner's list, which names it in the foundation group but gives it n
 - **Scope.** Foundation only: run states, marking interrupted runs, never re-sending. Workflow recovery is specified inside M20.
 - **Continuity.** Reconcile interrupted and uncertain work before another provider takes over. Preserve what is known about execution without implying success or repeating an action.
 - **Depends on.** M31, M01.
-- **Now.** Fixture. An interrupted run is marked stopped and not re-sent.
 - **Reuse.** Prototype `workflowJournal.ts` (Port). `cli-agent-orchestrator` session and inbox services (ideas).
 - **Security.** Consequential steps are never repeated silently.
 - **Accept.** Killing the app mid-run never repeats a write.
@@ -138,8 +108,6 @@ Added to the owner's list, which names it in the foundation group but gives it n
 ### M32 Runtime discovery and sign-in
 Split from M30 so that providers do not wait for the installer.
 - **Purpose.** Find Codex, Claude Code, Git and later Antigravity, report versions and start each tool's own sign-in.
-- **Now.** Fixture. Finds `codex.exe` and `claude.exe` on PATH only.
-- **Missing.** `.cmd` and package manager installs, version check, clear guidance when missing.
 - **Depends on.** M01.
 - **Reuse.** `which` crate (Dependency). Install locations from `happier` and `cezar` login drivers (to be inspected).
 - **Security.** Only absolute paths are run. The app never sees credentials.
@@ -150,8 +118,7 @@ Split from M30 so that providers do not wait for the installer.
 The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native-capability-requirement) applies to M04, M05, M06, M08, M13 and M32. Discover and reuse existing native configuration where supported. Provider and account isolation and verified activation permissions apply independently to each capability.
 
 ### M04 Codex native integration
-- **Now.** Fixture. Read-only App Server turn.
-- **Missing.** Live run, tool events. Approvals come with M14, images with M12.
+- **Native capabilities (MVP 1).** Keep Codex's own skills, plugins, MCP servers, hooks, custom agents, commands, project instructions and provider features wherever the active permission mode can safely allow them. Acceptance is in [FEATURE_PARITY.md](FEATURE_PARITY.md#permanent-native-capability-requirement).
 - **Depends on.** M01, M32.
 - **Reuse.** Already adapted from Happier. Next candidates `claudexor/packages/harness-codex/src/app-server-approvals.ts` (504 lines, needs `@claudexor/util`, Port) and `happier/apps/cli/src/backends/codex/appServer/` (46 files, Port selectively).
 - **Security.** Codex sandbox enforces access, never prompt text.
@@ -160,8 +127,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Native writes.** Enabled per provider after M16 and M14 pass, and after workspace enforcement is verified on Windows.
 
 ### M05 Claude Code native integration
-- **Now.** Fixture. CLI 2.1.334 accepted the read-only flags.
-- **Missing.** Sign-in and live answer, approvals, tool events.
+- **Native capabilities (MVP 1).** The same requirement as M04, for Claude Code.
 - **Depends on.** M01, M32.
 - **Reuse.** `claudexor/packages/harness-claude/src/access-args.ts` (141 lines, `@claudexor/core`, Port).
 - **Security.** Tool list and permission mode enforce access.
@@ -170,7 +136,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Native writes.** Same condition as M04.
 
 ### M06 Antigravity native integration
-- **Now.** None. `agy` not installed here.
+- **Native capabilities.** The same requirement as M04, for Antigravity, when M06 is built.
 - **Depends on.** M01, M32, M14.
 - **Reuse.** `claudexor/packages/harness-agy/src` (19 files, Port), `happier/apps/cli/src/backends/agy` (31 files, Port), ACP schema crate if `agy` speaks ACP (not verified).
 - **Security.** Read only. Workspace write stays blocked (D-009).
@@ -178,9 +144,10 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** MVP 2. Never blocks MVP 1.
 
 ### M07 Multiple account management
+- **Account policy (MVP 2 rules, MVP 1 data).** MVP 1 stores priority, groups and project or model restrictions, and the person chooses. MVP 2 adds usage thresholds, quota reserves and fallback accounts as recommendations the person confirms (M09, M19).
+- **Continuity.** Changing account keeps the Messy Bun conversation. A native session stays with the account that created it (M11, M23, M24).
+- **Capacity.** Accept with five Codex and two Claude profiles.
 - **MVP 1 profile controls.** Support multiple authorized accounts, priority, groups, and project and model restrictions with manual selection. Keep each native session on its owning account when switching in a shared conversation.
-- **Now.** Fixture for add, Screen for pick and rename.
-- **Missing.** Two signed-in accounts live, remove, health check, session affinity.
 - **Depends on.** M31.
 - **Reuse.** Own `src/accounts.rs`. Profile ideas from `claudexor` (Port).
 - **Security.** Name and config directory only.
@@ -188,8 +155,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Account selection.** Manual in MVP 1. Recommendations with confirmation in MVP 2 (M19). Automatic switching disabled until provider terms and technical restrictions are verified and documented. Never used to get around a restriction.
 
 ### M08 Model and reasoning controls
-- **Now.** Fixture. Codex list from `model/list` shape; Claude fixed list.
-- **Missing.** Live model discovery, showing only supported efforts.
+- **Effort selection.** Manual in MVP 1. In MVP 2, M19 suggests model and effort from task complexity, risk and what the account can do.
 - **Depends on.** The adapter of the provider being completed (M04, M05 or M06), each on its own.
 - **Reuse.** Own adapters.
 - **Security.** None beyond input validation.
@@ -197,7 +163,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** Manual in MVP 1. Adaptive selection is M19, MVP 2.
 
 ### M09 Quota and usage management
-- **Now.** Claude snapshot is live-qualified in core. Codex snapshot is implemented and fixture-tested. Live comparison with the same Codex account is pending.
+- **Feeds account policy.** Reported usage and reset times are the input to thresholds and reserves. A value the provider does not report is unknown, never estimated.
 - **Depends on.** M07, M31.
 - **Reuse.** Use the native Codex App Server protocol directly. Happier demonstrates RPC compatibility and event handling. Claudexor demonstrates separation by account home and observation failures. The Claude reference remains Agent Deck.
 - **Security.** Provider runtimes handle their own sign-in. Missing or unavailable measurements show as unknown.
@@ -205,7 +171,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** MVP 2.
 
 ### M13 Native tools, skills and MCP
-- **Now.** None. MCP is switched off for Claude runs.
+- **Release split.** Preserving existing Codex and Claude Code capability is MVP 1 (M04, M05). Listing, enabling and managing it is MVP 2 (this module).
 - **Depends on.** M14, M04, M05.
 - **Reuse.** Providers run their own tools and skills; the app lists and toggles them. `opencode/packages/core/src/mcp` (13 files, Effect based, Port ideas only).
 - **Security.** Tool results are untrusted. New servers need approval.
@@ -213,8 +179,6 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** MVP 2 adds listing, enabling and approval screens. MVP 1 does not disable what a provider already does, within the active permission mode.
 
 ### M14 Permission and approval engine
-- **Now.** Fixture for read only only.
-- **Missing.** Ask cards, levels, remembered rules, audit trail.
 - **Depends on.** M01, M31.
 - **Reuse.** Claudexor approval files above (Port); Happier `permissionModePolicy.ts`, already adapted.
 - **Security.** Enforced in Rust at the execution boundary. Deny on error.
@@ -226,24 +190,19 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ## Group 3. Development workspace
 
 ### M10 Unified conversations
-- **Now.** Messy Bun owns the conversation. Runs record provider, account, project, model, effort and status in the same transcript. The first incremental resume slice is covered by storage tests.
 - **Accept.** Claude → Codex → Claude stays in one visible conversation across restart. See [M24](modules/M24-handoffs.md).
-- **Missing.** Step list, tool events, links and richer formatting.
 - **Depends on.** M31 and at least one of M04 or M05.
 - **Reuse.** Own `markdown.ts`. Happier `ui/sources/components/tools` renderers (React Native, Port).
 - **Security.** No HTML, no clickable untrusted links.
 - **Accept.** A live run shows files read and commands run.
 
 ### M12 File and image attachments
-- **Now.** None.
 - **Depends on.** M10, M04, M05.
 - **Reuse.** `cezar/packages/web/src/components/composer/composer-attachments.ts` (Copy candidate, imports not checked).
 - **Security.** Size limits; only files the person chose.
 - **Accept.** An attached image is described correctly in a live run.
 
 ### M15 File changes and diff review
-- **Now.** Fixture. Exact-text edits, keep, undo.
-- **Missing.** Selective accept, comments, review of real agent writes, delete and rename.
 - **Depends on.** M14, M16.
 - **Reuse.** Own `src/edits.rs`. `claudexor/packages/core/src/diff.ts` (367 lines, no external imports, Port). A diff viewer library for screens (Dependency, to be chosen).
 - **Security.** Writes only inside the project, only after approval.
@@ -251,7 +210,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Order.** Proposed changes with Keep and Undo exist now (step 2). Review of native writes is step 6, after M14.
 
 ### M16 Local version history (automatic and manual checkpoints)
-- **Now.** None.
+- **Native modifications.** A checkpoint is saved automatically before any native agent modification, with or without Git in the folder, and separately from the person's Git. If it cannot be saved, the modification does not start.
 - **Depends on.** M01, M31, M32.
 - **Reuse.** `opencode/packages/core/src/snapshot.ts` (269 lines) with `git.ts` (1,594 lines), both Effect based (Port the method: private Git directory, capture, diff, restore). `agent-deck/internal/git/task_checkpoint.go` (576 lines, Port its safety checks for filters and Git operations in progress). `claudexor/packages/workspace/src/object-revert.ts` (347 lines, Port ideas).
 - **Method.** A private store per folder in the app data directory, so it works without Git and never touches the person's staging area or history.
@@ -263,7 +222,8 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Limit.** Not a security boundary. It cannot undo what a command does outside the folder.
 
 ### M17 Git and GitHub integration
-- **Now.** None.
+- **Offline first.** Every local operation works without GitHub or a network. Publishing is optional and asked for each time.
+- **Provenance (MVP 2).** Associate commits with tasks, agents, decisions and verification evidence (with M22 and M25).
 - **Depends on.** M16, M03, M14, M32.
 - **Features.** Offline init, status, staging, commits, history, diffs, branches, safe revert and restore, stash, merge and conflict review, tags, and worktrees. Remote setup, push, pull and pull requests require explicit authorization. Checkpoints are independent of Git commits and also work for projects without Git. MVP 2 can link Git commits to tasks, providers, verification and checkpoints.
 - **Going back locally.** Every action saves a checkpoint first, so it can itself be undone.
@@ -281,7 +241,6 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** MVP 1, including explicit GitHub publishing.
 
 ### M18 Terminal and file explorer
-- **Now.** None.
 - **Depends on.** M01, M03.
 - **Reuse.** `portable-pty` crate and `xterm.js` (Dependency). `happier/apps/cli/src/daemon/terminalPty/terminalPtySessionManager.ts` (436 lines, Port).
 - **Security.** The person's terminal is never fed by an agent without approval.
@@ -290,8 +249,8 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ## Group 4. Orchestration and parallel execution
 
 ### M19 Adaptive provider and model routing
+- **Account and effort choice (MVP 2).** Apply M07 policies and M09 usage, then recommend account, model and effort with reasons. Automatic switching stays off until provider terms allow it.
 - **Policies.** Combine eligible accounts, user priorities and reserves, project and model restrictions, reported quota, and native session affinity. Recommend provider, model, account and reasoning based on task evidence. Keep automatic account switching disabled pending policy verification.
-- **Now.** None in this product.
 - **Depends on.** M07, M08, M09, M14.
 - **Reuse.** Own prototype `routeTask.ts` (124 lines, Port first). `agent-router` `router-policy` and `router-decision` crates (Dependency only if they build on Windows).
 - **Security.** Never routes past a permission or to a signed-out account; explains each choice.
@@ -299,9 +258,10 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Accounts.** Recommends an account; the person confirms. No automatic switching (see M07).
 
 ### M20 Workflow planning and delegation
+- **Queued tasks (MVP 2).** Tasks can wait in a visible queue that the person can reorder and cancel.
+- **Recovery acceptance.** After the app is killed mid-workflow, finished steps are not repeated and the plan continues only when the person says so.
 - **Execution graph.** Persist an editable plan with dependencies and admit each step once. Start with the smallest eligible execution and escalate with authorization when evidence, risk or uncertainty warrants it.
 - **Depends on.** M19, M14, M26, M31.
-- **Now.** None.
 - **Reuse.** Prototype `workflowPlan.ts`, `workflowGraph.ts`, `coordinateStep.ts`, `runAgentWorkflow.ts` (Port). `orkestra/src/orkestra/kernel/scheduler.py` (ideas).
 - **Security.** Model plans are proposals. The person authorizes a scope (folder, permissions, providers, limits) once, and is asked again only when a step goes outside it.
 - **Accept.** A two-step live task with a visible plan.
@@ -309,15 +269,14 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ### M21 Parallel execution and worktrees
 - **Isolation.** Link worktrees and their evidence to the conversation and task. Reconcile the environment before transferring context or integrating changes.
 - **Depends on.** M17, M20.
-- **Now.** Screen only for several chats running.
 - **Reuse.** `cezar/packages/cezar/src/git-worktree.ts` (1,059 lines, Port). `agent-deck/internal/git/worktreeinclude.go` (581 lines, Port).
 - **Security.** A worktree is not a sandbox; permissions still apply.
 - **Accept.** Two agents change the same file in separate copies and the merge is reviewed.
 
 ### M22 Independent verification
+- **Provenance.** Verification results are stored against the task and commit they judged.
 - **Evidence.** Require checks appropriate to risk, including observable changes, real build and test results, boundary enforcement and independent review where useful.
 - **Depends on.** M20.
-- **Now.** None.
 - **Reuse.** `orkestra/src/orkestra/verify/runner.py` (246 lines, Port). Prototype `independentOf` rule.
 - **Security.** The reviewer cannot edit what it judges.
 - **Accept.** A second provider rejects a planted defect.
@@ -325,7 +284,6 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ### M27 Performance-based routing feedback
 - **Observations.** Record task category, execution settings, retries, duration, context overhead and verified outcomes when available. Performance-based selection waits until after MVP 2.
 - **Depends on.** M19, M22, M31. Deterministic routing comes first (D-015).
-- **Now.** None.
 - **Reuse.** `agent-router` `router-feedback` ideas; `RouteLLM` for later study.
 - **Security.** No prompts or code leave the computer.
 - **Accept.** Outcomes are recorded and shown before they influence anything.
@@ -334,7 +292,6 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ## Group 5. Context and continuity
 
 ### M11 Persistent sessions and resume
-- **Now.** Native handles, stored per run, are resolved by conversation, provider, account and permission mode within a pinned project. The returning provider receives intervening evidence.
 - **Depends on.** M31, M04, M05.
 - **Reuse.** `claudexor/packages/harness-codex/src/continuity.ts` (118) and `harness-claude/src/continuity.ts` (191), Node only, Port. `happy/packages/happy-cli/src/resume/` (Port).
 - **Security.** Session identity stays bound to account, environment, and compatible permissions. An account change cannot bypass usage restrictions.
@@ -342,6 +299,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Release.** MVP 1.
 
 ### M23 Context engineering
+- **Structured context.** Built from real project state: actual file changes, command results, test evidence, confirmed decisions and unresolved requirements. Each item keeps its source.
 - **Depends on.** M10, M31.
 - **MVP 1.** Current project instructions and bounded incremental conversation and execution evidence indexed by the last confirmed native turn.
 - **MVP 2.** Task-aware code and knowledge selection, context inspection and overhead benchmarks. See [M23 spec](modules/M23-context.md).
@@ -350,6 +308,7 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Accept.** A packed context stays under its budget and lists what it left out.
 
 ### M24 Cross-provider handoffs
+- **Across accounts.** The same handoff applies when only the account changes.
 - **Depends on.** M11, M23.
 - **MVP 1.** Manual same-conversation transitions across providers and authorized accounts, including return to the original native session.
 - **MVP 2.** Automated handoffs inside authorized workflows.
@@ -358,8 +317,8 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 - **Accept.** Claude investigates, Codex fixes and runs approved tests, Claude resumes its native session and reviews, and the same conversation continues after the app reopens. See [M24 spec](modules/M24-handoffs.md).
 
 ### M25 Persistent project memory
+- **Provenance (MVP 2).** A decision can point to the task, commit and evidence behind it.
 - **Depends on.** Basic memory: M31, M03. Retrieval: M23.
-- **Now.** Editable project instructions are stored and supplied on each turn. Versioned confirmed knowledge is pending.
 - **Reuse.** Provider instruction files and native memory first. `mem0` and `graphiti` need Python and more services; decide later.
 - **Security.** Memory is visible, editable and deletable.
 - **Accept.** A stated project rule is applied in a new session.
@@ -368,15 +327,16 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 ## Group 6. Access and operations
 
 ### M28 Remote access and phone pairing
+- **Remote control (MVP 2).** Device pairing and revocation, live streaming, approvals, starting and stopping tasks, switching provider and account, reviewing changes, notifications and continuing a session.
 - **Depends on.** M31, M14. Part of the original MVP.
-- **Now.** None.
 - **Reuse.** `happy/packages/happy-cli/src/api/encryption.ts` (247 lines) and the Happier server auth (60 files) for design; Port to Rust with Axum (D-013, proposed).
 - **Security.** Authenticated, encrypted, revocable. No unauthenticated daemon.
 - **Accept.** A phone approves a change, and a revoked phone is refused.
 
 ### M29 Notifications and scheduled tasks
+- **Schedules.** Scheduled workflows run queued work (M20) in the background and notify on completion or failure. Complex schedules stay after MVP 2.
+- **Background acceptance.** A run started before the window is closed finishes and notifies.
 - **Depends on.** M31, M20.
-- **Now.** None.
 - **Reuse.** `happier/apps/ui/src-tauri/src/desktop_notification.rs` (215 lines, Rust and Tauri, **Copy candidate**). `cezar/packages/cezar/src/automations/scheduler.ts` (469 lines, Port).
 - **Security.** Scheduled runs cannot gain permissions the person did not grant.
 - **Accept.** A scheduled read-only task runs once and notifies.
@@ -384,7 +344,6 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 
 ### M30 Installer, diagnostics and updates
 - **Depends on.** M02, M32.
-- **Now.** None for installer and updates. Error messages are Screen.
 - **Reuse.** Tauri bundler and updater plugin (Dependency). `happier/apps/ui/src-tauri/src/app_updates/relaunch.rs` (Copy candidate).
 - **Security.** Signed updates; diagnostics strip secrets.
 - **Accept.** Install on a clean Windows user and update once. Finding tools is accepted in M32.
@@ -392,23 +351,45 @@ The [permanent native capability requirement](FEATURE_PARITY.md#permanent-native
 
 ---
 
+## Requirement ownership
+
+Requirements are in [PRD.md](PRD.md). The owner module holds the acceptance criteria.
+
+| FR | Subject | Owner | Supporting | Acceptance gap |
+|---|---|---|---|---|
+| 01 | Projects and instructions | M03 | M17, M21 | |
+| 02 | Native Codex and Claude Code | M04, M05 | M01, M08, M10, M13, M14, M32 | |
+| 03 | Several accounts | M07 | M11, M31, M32 | |
+| 04 | Manual mode | M08 | M02, M07, M10 | |
+| 04b | Auto and Orchestrated | M19 | M20 | |
+| 05 | Routing and account policy | M19 | M07, M08, M09 | |
+| 06 | One conversation, structured context | M24 | M10, M11, M23 | |
+| 07 | Parallel tasks and verification | M21 | M20, M22 | |
+| 08 | Persistent conversations and sessions | M11 | M10, M31 | |
+| 09 | Local Git and optional publishing | M17 | M16 | |
+| 10 | Remote control | M28 | M14, M29 | Criterion covers approval and revocation only |
+| 11 | Interrupted runs | M26 | M01, M31 | |
+| 11b | Workflow recovery | M20 | M26 | |
+| 12 | Learning from outcomes | M27 | M19, M22 | |
+| 13 | Antigravity, usage, skills and MCP management | M06, M09, M13 | M32 | |
+| 14 | Approved commands | M14 | M01 | |
+| 15 | Checkpoints | M16 | M31, M32 | |
+| 16 | Native modifications | M04, M05 | M14, M15, M16 | Added below |
+| 17 | Attachments, terminal, explorer, Settings | M12, M18, M02 | M10 | |
+| 18 | Project memory | M25 | M23 | |
+| 19 | Windows installer | M30 | M32 | |
+| 20 | Background, queued and scheduled work | M29 | M01, M20, M28 | |
+| 21 | Development provenance | M17 | M22, M25 | No criterion yet |
+
+**Acceptance for FR-16.** With writes enabled, a write outside the project is refused by an operating system boundary, a checkpoint exists before every write, and a live change is reviewed and reverted.
+
+**Not tied to an FR.** The performance and accessibility targets (M02) and the account capacity target (M07). Startup and memory have never been measured.
+
 ## Order
 
 Six milestones, in [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md). Milestones 1 to 3 are MVP 1. M02 runs through all of them.
 
 ## Open decisions
 
-1. Approve the M01 specification.
-2. Approve the workbench mockups.
-3. Before M04 and M05 can be accepted, sign in to Claude Code, and install and sign in to Codex.
-4. A licence for Messy Bun itself has not been chosen.
-5. Provider terms for using several accounts have not been checked.
-
-## Document conflicts found
-
-| Document | Conflict | Handling |
-|---|---|---|
-| `DESIGN.md`, decision D-021, status | Say the design is final | Marked reopened |
-| `FEATURE_PARITY.md` | "Messy Bun today" column is older than the code, and its release order moves original MVP items to later | Noted at its top; this register wins |
-| `PRD.md` | Older MVP and release numbers | Replaced by the approved scope, 2026-12-14 |
-| `SYSTEM_DESIGN.md` | Describes only current boundaries | Extend as each module is built |
+1. A licence for Messy Bun itself has not been chosen.
+2. Provider terms for using several accounts have not been checked. Anthropic's terms for running Claude Code were checked on 2026-12-15 ([M07](modules/M07-accounts.md)); the owner has not yet agreed to the Commercial Terms.

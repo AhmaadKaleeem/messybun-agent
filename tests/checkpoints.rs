@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use messy_bun::checkpoints::Checkpoints;
+use messy_bun::checkpoints::{Checkpoints, UNSAVED_SECRETS};
 use messy_bun::discovery::{self, Tool};
 
 /// An empty project folder and an empty app data folder.
@@ -197,4 +197,166 @@ async fn does_not_follow_a_junction_out_of_the_folder() {
     let restored = history.restore(&saved.id, None).await.unwrap();
     assert_eq!(restored.files, Vec::<String>::new());
     assert_eq!(fs::read(outside.join("o.txt")).unwrap(), b"newer");
+}
+
+#[tokio::test]
+async fn restores_a_file_that_became_a_folder_and_a_folder_that_became_a_file() {
+    let (folder, data) = places("swap");
+    fs::write(folder.join("thing"), "file").unwrap();
+    fs::create_dir_all(folder.join("other")).unwrap();
+    fs::write(folder.join("other/inner.txt"), "inner").unwrap();
+    let history = open(&folder, &data).await;
+    let saved = history.save("One").await.unwrap();
+
+    fs::remove_file(folder.join("thing")).unwrap();
+    fs::create_dir_all(folder.join("thing/deep")).unwrap();
+    fs::write(folder.join("thing/deep/a.txt"), "a").unwrap();
+    fs::remove_dir_all(folder.join("other")).unwrap();
+    fs::write(folder.join("other"), "now a file").unwrap();
+
+    let restored = history.restore(&saved.id, None).await.unwrap();
+    assert_eq!(restored.skipped, []);
+    assert_eq!(read(&folder, "thing").unwrap(), b"file");
+    assert_eq!(read(&folder, "other/inner.txt").unwrap(), b"inner");
+}
+
+#[tokio::test]
+async fn restores_a_file_renamed_only_by_letter_case() {
+    let (folder, data) = places("case");
+    fs::write(folder.join("Name.txt"), "one").unwrap();
+    let history = open(&folder, &data).await;
+    let saved = history.save("One").await.unwrap();
+    fs::remove_file(folder.join("Name.txt")).unwrap();
+    fs::write(folder.join("name.txt"), "two").unwrap();
+
+    let restored = history.restore(&saved.id, None).await.unwrap();
+    assert_eq!(restored.skipped, []);
+    assert_eq!(read(&folder, "Name.txt").unwrap(), b"one");
+    assert!(history.compare(&saved.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn saves_taken_at_the_same_time_are_each_complete() {
+    let (folder, data) = places("together");
+    for n in 0..200 {
+        fs::write(folder.join(format!("src/{n}.txt")), n.to_string()).unwrap();
+    }
+    let first = open(&folder, &data).await;
+    let second = open(&folder, &data).await;
+    let (a, b, c) = tokio::join!(first.save("A"), second.save("B"), first.save("C"));
+    for saved in [a, b, c] {
+        let saved = saved.unwrap();
+        assert!(first.compare(&saved.id).await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn covers_a_tracked_file_that_an_ignore_rule_also_matches() {
+    let (folder, data) = places("tracked");
+    own_git(&folder, &["init", "--quiet"]);
+    fs::write(folder.join("local.cfg"), "v1").unwrap();
+    own_git(&folder, &["add", "local.cfg"]);
+    fs::write(folder.join(".gitignore"), "local.cfg\n").unwrap();
+    let index = fs::read(folder.join(".git/index")).unwrap();
+    let history = open(&folder, &data).await;
+    let saved = history.save("One").await.unwrap();
+    fs::write(folder.join("local.cfg"), "v2").unwrap();
+
+    let restored = history.restore(&saved.id, None).await.unwrap();
+    assert_eq!(restored.files, ["local.cfg"]);
+    assert_eq!(read(&folder, "local.cfg").unwrap(), b"v1");
+    assert_eq!(fs::read(folder.join(".git/index")).unwrap(), index);
+}
+
+/// A save that cannot read a file must fail, so nothing that needs it goes ahead.
+#[cfg(windows)]
+#[tokio::test]
+async fn fails_the_save_when_a_file_is_locked_and_reports_it_on_restore() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (folder, data) = places("locked");
+    fs::write(folder.join("a.txt"), "one").unwrap();
+    fs::write(folder.join("b.txt"), "one").unwrap();
+    let history = open(&folder, &data).await;
+    let saved = history.save("One").await.unwrap();
+    fs::write(folder.join("b.txt"), "two").unwrap();
+
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(folder.join("a.txt"))
+        .unwrap();
+    assert!(history.save("Two").await.is_err());
+    assert!(history.restore(&saved.id, None).await.is_err());
+    drop(lock);
+    assert_eq!(read(&folder, "b.txt").unwrap(), b"two");
+
+    let mut read_only = fs::metadata(folder.join("b.txt")).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(folder.join("b.txt"), read_only).unwrap();
+    let restored = history.restore(&saved.id, None).await.unwrap();
+    assert_eq!(restored.skipped.len(), 1);
+    assert_eq!(read(&folder, "b.txt").unwrap(), b"two");
+    let left = fs::read_dir(&folder)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        })
+        .count();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn still_saves_after_a_run_that_died_left_its_lock() {
+    let (folder, data) = places("lock");
+    fs::write(folder.join("a.txt"), "a").unwrap();
+    let history = open(&folder, &data).await;
+    let store = fs::read_dir(data.join("checkpoints"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(store.join("git/index.lock"), "").unwrap();
+    fs::write(
+        store.join(format!("git/index-{}.lock", std::process::id())),
+        "",
+    )
+    .unwrap();
+    history.save("One").await.unwrap();
+}
+
+/// What a direct edit is refused is exactly what a checkpoint would not keep.
+#[tokio::test]
+async fn every_refused_secret_name_is_one_that_is_not_saved() {
+    let (folder, data) = places("secret-names");
+    let names: Vec<String> = UNSAVED_SECRETS
+        .iter()
+        .map(|pattern| pattern.replace('*', "x"))
+        .collect();
+    for name in &names {
+        fs::write(folder.join(name), "secret").unwrap();
+    }
+    let saved = open(&folder, &data).await.save("secrets").await.unwrap();
+    let skipped: Vec<&str> = saved.skipped.iter().map(|s| s.path.as_str()).collect();
+    for name in &names {
+        assert!(skipped.contains(&name.as_str()), "{name} was saved");
+    }
+}
+
+#[tokio::test]
+async fn forgetting_a_folder_deletes_its_history_and_leaves_the_folder_alone() {
+    let (folder, data) = places("forget");
+    fs::write(folder.join("src/a.txt"), "one").unwrap();
+    let history = open(&folder, &data).await;
+    history.save("First").await.unwrap();
+    let store = data.join("checkpoints");
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 1);
+    messy_bun::checkpoints::forget(&data, &folder).unwrap();
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+    assert_eq!(read(&folder, "src/a.txt").unwrap(), b"one");
+    messy_bun::checkpoints::forget(&data, &folder).unwrap();
 }

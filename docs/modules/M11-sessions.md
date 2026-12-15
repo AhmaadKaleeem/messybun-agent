@@ -1,6 +1,6 @@
 # M11 Persistent sessions and resume
 
-Status: **live-qualified for Claude Code, not for Codex.** MVP 1, milestone 2. Built 2026-12-14.
+Release: MVP 1, milestone 2. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## Scope
 Messy Bun owns the visible conversation. The latest confirmed completed run for the selected provider and account in the same project and permission mode is its native session and synchronization point. Claude gets `--resume <id>`, Codex gets `thread/resume`. Intervening turns are passed as bounded context. A different account starts or resumes its own session. Failure or interruption on the same session branch makes that handle ineligible for the next attempt. No failed native turn is retried automatically.

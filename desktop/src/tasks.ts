@@ -46,7 +46,9 @@ export function restore(raw: string | null): Task[] {
     return saved
       .filter((task): task is Task =>
         typeof task?.id === "string" && typeof task.prompt === "string"
-        && typeof task.account === "string" && task.provider in PROVIDER_NAME && task.status in STATUS_TEXT)
+        && typeof task.account === "string"
+        && typeof task.provider === "string" && Object.hasOwn(PROVIDER_NAME, task.provider)
+        && typeof task.status === "string" && Object.hasOwn(STATUS_TEXT, task.status))
       .map((task) => (task.status === "running" ? { ...task, status: "interrupted" } : task));
   } catch {
     return [];
@@ -62,9 +64,13 @@ export async function load(invoke: <T>(command: string, args?: Record<string, un
   const old = localStorage.getItem(KEY);
   if (old) {
     await invoke("import_tasks", { tasks: restore(old) });
-    // Kept under another name in case the move lost something.
-    localStorage.setItem(`${KEY}.imported`, old);
-    localStorage.removeItem(KEY);
+    try {
+      localStorage.setItem(`${KEY}.imported`, old);
+      localStorage.removeItem(KEY);
+    } catch (error) {
+      // Keep the source if the archive cannot fit. SQLite remembers the completed import.
+      if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+    }
   }
   return invoke<Task[]>("list_tasks");
 }

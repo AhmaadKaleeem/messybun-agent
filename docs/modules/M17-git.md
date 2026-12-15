@@ -1,6 +1,6 @@
 # M17 Git and GitHub integration
 
-Status: **fixture-tested with real Git** for the offline slice below. MVP 1.
+Release: MVP 1. Status is in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## This slice: offline commits, started by the person
 A Commits view on the opened project shows what changed, commits the files the person ticks, lists earlier commits, shows the difference in a file and puts one file back to how it was in a commit. A folder that is not tracked yet can be started with `git init`.
