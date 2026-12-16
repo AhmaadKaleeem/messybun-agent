@@ -55,6 +55,31 @@ impl Spec {
 pub struct Supervised(Box<dyn ChildWrapper>);
 
 /// An error means the process never ran. After `Ok` it may already have acted.
+static NODE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The folder that holds the Node.js copy of Messy Bun. Provider processes find `node`,
+/// `npm` and `npx` there when the person's own PATH has none. The person's Node comes first.
+pub fn set_node_dir(dir: PathBuf) {
+    let _ = NODE_DIR.set(dir);
+}
+
+fn path_with_node(spec: &Spec) -> Option<(&'static str, OsString)> {
+    let dir = NODE_DIR.get()?;
+    let own = spec
+        .env
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let mut paths: Vec<PathBuf> = std::env::split_paths(&own).collect();
+    paths.push(dir.clone());
+    std::env::join_paths(paths)
+        .ok()
+        .map(|joined| ("PATH", joined))
+}
+
 pub fn start(spec: &Spec) -> io::Result<Supervised> {
     if !spec.program.is_absolute() {
         return Err(io::Error::new(
@@ -67,6 +92,7 @@ pub fn start(spec: &Spec) -> io::Result<Supervised> {
             .args(&spec.args)
             .current_dir(&spec.cwd)
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
+            .envs(path_with_node(spec))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -206,4 +232,21 @@ pub(crate) fn redact(text: &str) -> String {
         .join("\n")
         .trim()
         .to_owned()
+}
+
+/// Runs one command to its end and returns what it printed, up to 4 MiB. A failure to start,
+/// or the time limit, is an error.
+pub async fn run_text(
+    spec: &Spec,
+    what: &'static str,
+    limit: std::time::Duration,
+) -> io::Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut run = start(spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(4 * 1024 * 1024);
+    let mut reply = Vec::new();
+    run.finish(what, Some(limit), output.read_to_end(&mut reply))
+        .await?;
+    Ok(String::from_utf8_lossy(&reply).into_owned())
 }

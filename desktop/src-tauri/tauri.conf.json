@@ -7,10 +7,37 @@
     "beforeBuildCommand": "npm run build"
   },
   "app": {
-    "windows": [{ "title": "Messy Bun Agent", "width": 1100, "height": 720, "minWidth": 430, "minHeight": 520, "center": true, "decorations": false }],
+    "windows": [
+      {
+        "title": "Messy Bun Agent",
+        "width": 1100,
+        "height": 720,
+        "minWidth": 430,
+        "minHeight": 520,
+        "center": true,
+        "decorations": false
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost"
     }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/node": "node"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
 }
