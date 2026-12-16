@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use messy_bun::claude;
-use messy_bun::codex::{Ask, Policy, TurnOptions};
+use messy_bun::codex::{self, Ask, Policy, TurnOptions};
 use messy_bun::store::Store;
 use tokio::sync::mpsc;
 
@@ -116,4 +116,46 @@ fn each_level_maps_to_one_claude_mode_and_bad_servers_are_refused() {
     ] {
         assert!(!claude::valid_server(name, url), "{name} {url}");
     }
+}
+
+#[test]
+fn setup_lists_what_each_provider_reports() {
+    use serde_json::json;
+    let names = |items: Vec<serde_json::Value>| {
+        items
+            .iter()
+            .map(|i| format!("{} {} {}", i["group"], i["name"], i["from"]).replace('"', ""))
+            .collect::<Vec<_>>()
+    };
+    let claude = claude::setup_items(
+        &json!({"commands": [{"name": "a:skill"}], "agents": [{"name": "helper"}]}),
+        &json!([{"id": "on@market", "enabled": true}, {"id": "off@market", "enabled": false}]),
+        &[("yours", json!({"hooks": {"Stop": []}}))],
+    );
+    assert_eq!(
+        names(claude),
+        [
+            "Skills and commands a:skill from the a plugin",
+            "Agents helper ",
+            "Plugins on market",
+            "Hooks Stop yours"
+        ]
+    );
+    let codex = codex::setup_items(&[
+        json!({"data": [{"skills": [{"name": "s", "scope": "repo", "enabled": true}]}]}),
+        json!({"marketplaces": [{"plugins": [
+            {"name": "p", "installed": true, "enabled": true},
+            {"name": "q", "installed": false, "enabled": false}]}]}),
+        json!({"data": [{"hooks": [{"eventName": "stop", "source": "project", "enabled": true}]}]}),
+        json!({"data": [{"name": "m", "authStatus": "notLoggedIn"}]}),
+    ]);
+    assert_eq!(
+        names(codex),
+        [
+            "Skills s from this folder",
+            "Plugins p ",
+            "Hooks stop from this folder",
+            "Servers m needs sign in"
+        ]
+    );
 }

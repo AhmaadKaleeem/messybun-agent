@@ -1032,7 +1032,7 @@ function Workspace() {
           <Commits folder={folder} name={folderName(folder)} />
           <Commands key={folder} folder={folder} name={folderName(folder)} />
           {trusted && <Setup key={`setup ${folder}`} folder={folder} name={folderName(folder)}
-            account={account.provider === "claude" ? account.name : "default"} />}
+            accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }} />}
         </>
       )}
     </span>

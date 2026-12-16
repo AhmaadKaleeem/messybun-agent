@@ -372,3 +372,9 @@ dialog.instructions h3 { font-weight: 600; }
 .servers .state.wait { color: var(--text); }
 .servers .btn { flex: none; }
 .add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px; }
+.loaded { color: var(--text); font-size: 15px; }
+.loaded summary { cursor: pointer; min-height: 40px; line-height: 40px; }
+.loaded summary span { margin-left: 8px; color: var(--muted); }
+.loaded details { padding-left: 16px; }
+.loaded input { width: 100%; }
+.loaded .servers li { min-height: 40px; }

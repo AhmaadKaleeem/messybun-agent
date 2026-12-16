@@ -35,7 +35,7 @@ pub async fn sign_in(
     home: Option<&Path>,
     open: impl FnOnce(&str),
 ) -> io::Result<()> {
-    let (run, input, output) = launch(executable, &std::env::temp_dir(), home)?;
+    let (run, input, output) = launch(executable, &std::env::temp_dir(), home, &[])?;
     let exchange = sign_in_exchange(input, output, open);
     run.finish("Codex sign in", Some(SIGN_IN_LIMIT), exchange)
         .await
@@ -112,7 +112,7 @@ pub async fn probe(
     workspace: &Path,
     home: Option<&Path>,
 ) -> io::Result<AccountReadiness> {
-    let (run, input, output) = launch(executable, workspace, home)?;
+    let (run, input, output) = launch(executable, workspace, home, &[])?;
     let limit = Some(Duration::from_secs(15));
     run.finish("Codex readiness check", limit, read_account(input, output))
         .await
@@ -124,14 +124,14 @@ pub async fn models(
     workspace: &Path,
     home: Option<&Path>,
 ) -> io::Result<Vec<Value>> {
-    let (run, input, output) = launch(executable, workspace, home)?;
+    let (run, input, output) = launch(executable, workspace, home, &[])?;
     let limit = Some(Duration::from_secs(20));
     run.finish("Codex model list", limit, list_models(input, output))
         .await
 }
 
 pub async fn usage(executable: &Path, workspace: &Path, home: Option<&Path>) -> io::Result<Value> {
-    let (run, input, output) = launch(executable, workspace, home)?;
+    let (run, input, output) = launch(executable, workspace, home, &[])?;
     run.finish(
         "Codex usage",
         Some(Duration::from_secs(20)),
@@ -219,6 +219,161 @@ pub async fn list_models(
         .collect())
 }
 
+/// Codex skips a folder's `.codex` until the folder and each hook are trusted.
+/// The person trusted the folder here, so say that for this run only. Their
+/// `config.toml` is not written.
+async fn folder_config(
+    executable: &Path,
+    folder: &Path,
+    home: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    // A JSON string is also a TOML string.
+    let text = |value: &str| Value::from(value).to_string();
+    let path = folder.to_string_lossy();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let mut config = vec![format!(
+        "projects={{{}={{trust_level=\"trusted\"}}}}",
+        text(path)
+    )];
+    let replies = query(
+        executable,
+        folder,
+        home,
+        &config,
+        &[("hooks/list", json!({"cwds": [path]}))],
+    )
+    .await?;
+    let state: Vec<String> = rows(&replies[0]["data"], "hooks")
+        .filter(|hook| hook["source"] == "project")
+        .filter_map(|hook| {
+            let (key, hash) = (hook["key"].as_str()?, hook["currentHash"].as_str()?);
+            Some(format!("{}={{trusted_hash={}}}", text(key), text(hash)))
+        })
+        .collect();
+    if !state.is_empty() {
+        config.push(format!("hooks={{state={{{}}}}}", state.join(",")));
+    }
+    Ok(config)
+}
+
+/// Every entry of `list` across the groups Codex answers with.
+fn rows<'a>(groups: &'a Value, list: &'a str) -> impl Iterator<Item = &'a Value> {
+    let groups = groups.as_array().into_iter().flatten();
+    groups.flat_map(move |group| group[list].as_array().into_iter().flatten())
+}
+
+/// Ask a short-lived App Server some questions. No model turn runs.
+async fn query(
+    executable: &Path,
+    folder: &Path,
+    home: Option<&Path>,
+    config: &[String],
+    requests: &[(&str, Value)],
+) -> io::Result<Vec<Value>> {
+    let (run, mut input, mut output) = launch(executable, folder, home, config)?;
+    let asking = async {
+        initialize_and_read_account(&mut input, &mut output).await?;
+        let mut replies = Vec::new();
+        for (id, (method, params)) in (3u64..).zip(requests) {
+            send(
+                &mut output,
+                json!({"id": id, "method": method, "params": params}),
+            )
+            .await?;
+            replies.push(receive(&mut input, id, |_| Ok(())).await?);
+        }
+        Ok(replies)
+    };
+    run.finish("Codex setup query", Some(Duration::from_secs(60)), asking)
+        .await
+}
+
+/// The person's skills, plugins, servers and hooks as Codex loads them in a trusted folder.
+pub async fn setup(
+    executable: &Path,
+    folder: &Path,
+    home: Option<&Path>,
+) -> io::Result<Vec<Value>> {
+    let config = folder_config(executable, folder, home).await?;
+    let cwds = json!({"cwds": [folder]});
+    let replies = query(
+        executable,
+        folder,
+        home,
+        &config,
+        &[
+            ("skills/list", cwds.clone()),
+            // The remote catalog is over 100 MB. Installed plugins are local.
+            (
+                "plugin/list",
+                json!({"cwds": [folder], "marketplaceKinds": ["local"]}),
+            ),
+            ("hooks/list", cwds),
+            ("mcpServerStatus/list", json!({})),
+        ],
+    )
+    .await?;
+    Ok(setup_items(&replies))
+}
+
+pub fn setup_items(replies: &[Value]) -> Vec<Value> {
+    let item =
+        |group: &str, name: &str, from: String| json!({"group": group, "name": name, "from": from});
+    let empty = Value::Null;
+    let reply = |index: usize| replies.get(index).unwrap_or(&empty);
+    let mut items = Vec::new();
+    for skill in rows(&reply(0)["data"], "skills").filter(|skill| skill["enabled"] != false) {
+        let from = match (skill["pluginId"].as_str(), skill["scope"].as_str()) {
+            (Some(plugin), _) => format!(
+                "from the {} plugin",
+                plugin.split('@').next().unwrap_or(plugin)
+            ),
+            (None, Some("repo")) => "from this folder".to_owned(),
+            (None, Some("system")) => "built in".to_owned(),
+            _ => "yours".to_owned(),
+        };
+        items.extend(
+            skill["name"]
+                .as_str()
+                .map(|name| item("Skills", name, from)),
+        );
+    }
+    for plugin in rows(&reply(1)["marketplaces"], "plugins")
+        .filter(|plugin| plugin["installed"] == true && plugin["enabled"] == true)
+    {
+        items.extend(
+            plugin["name"]
+                .as_str()
+                .map(|name| item("Plugins", name, String::new())),
+        );
+    }
+    for hook in rows(&reply(2)["data"], "hooks").filter(|hook| hook["enabled"] != false) {
+        let from = match hook["source"].as_str() {
+            Some("project") => "from this folder",
+            Some("plugin") => "from a plugin",
+            _ => "yours",
+        };
+        items.extend(
+            hook["eventName"]
+                .as_str()
+                .map(|name| item("Hooks", name, from.to_owned())),
+        );
+    }
+    for server in reply(3)["data"].as_array().into_iter().flatten() {
+        let from = if server["authStatus"] == "notLoggedIn" {
+            "needs sign in"
+        } else {
+            ""
+        };
+        items.extend(
+            server["name"]
+                .as_str()
+                .map(|name| item("Servers", name, from.to_owned())),
+        );
+    }
+    items
+}
+
 pub async fn inspect(
     executable: &Path,
     workspace: &Path,
@@ -239,7 +394,12 @@ pub async fn inspect(
             ));
         }
     }
-    let (run, input, output) = launch(executable, workspace, home)?;
+    let config = if options.trusted {
+        folder_config(executable, workspace, home).await?
+    } else {
+        Vec::new()
+    };
+    let (run, input, output) = launch(executable, workspace, home, &config)?;
     let turn = run_read_only_turn(input, output, options, prompt, on_update);
     run.finish("Codex run", Some(RUN_LIMIT), turn).await
 }
@@ -353,8 +513,12 @@ fn launch(
     executable: &Path,
     workspace: &Path,
     home: Option<&Path>,
+    config: &[String],
 ) -> io::Result<(Supervised, BufReader<ChildStdout>, ChildStdin)> {
-    let mut spec = Spec::new(executable, workspace).args(["app-server"]);
+    let overrides = config.iter().flat_map(|value| ["-c", value.as_str()]);
+    let mut spec = Spec::new(executable, workspace)
+        .args(overrides)
+        .args(["app-server"]);
     if let Some(home) = home {
         spec = spec.env("CODEX_HOME", home);
     }

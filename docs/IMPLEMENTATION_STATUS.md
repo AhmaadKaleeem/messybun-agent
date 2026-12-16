@@ -30,7 +30,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M32 | Install a missing tool through winget | Fixture-tested | 2026-12-16: both package IDs exist in the winget source and every flag is accepted by this winget. Accounts confirm, installing, recheck and version flow driven in the browser pane with the Tauri commands faked. A real install was not run, because both tools are already here outside winget and it would add a second copy |
 | M32 | Sign in from inside the app | Live-qualified | 2026-12-16: both real sign-ins start with an empty profile, Codex gives its official page and Claude Code waits, nothing is signed in (`--test live_sign_in -- --ignored`). Owner still has to complete a full sign in for either provider |
 | M04 | Read only turn, streaming, stop | Live-qualified | Explicit model and effort passed live on 2026-12-17. Not built: approvals, native writes. [Spec](modules/M04-codex.md) |
-| M04 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Skills, `AGENTS.md`, user hooks and MCP calls seen live on 2026-12-17. Hooks in the folder did not load. Agents and commands not checked |
+| M04 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Skills, `AGENTS.md`, user hooks and MCP calls seen live on 2026-12-17. Folder hooks and agents seen live in Codex. Codex has no custom prompts request |
 | M05 | Read only turn, streaming, stop, resume (model haiku) | Live-qualified | Approvals, native writes. [Spec](modules/M05-claude.md) |
 | M05 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Skills, hooks, agents, commands, `CLAUDE.md` and MCP calls seen live on 2026-12-17 |
 | M07 | Add, rename, remove and check profiles | Integration-tested | Two signed-in accounts live. [Spec](modules/M07-accounts.md) |
@@ -49,6 +49,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M14 | Commands box: type, review, run, stop | Fixture-tested | Use in the built app |
 | M14 | Approvals asked by a provider, saved rules | Live-qualified | 2026-12-17, `--test live_approvals`: shell commands, Codex file change, Claude MCP call. Card, saved rule and Setup used in the built app with Claude Code |
 | M14 | Three permission levels for a trusted folder | Live-qualified | 2026-12-17, `--test live_approvals`, both providers, asks when needed and never asks. [Spec](modules/M14-provider-approvals.md) |
+| M04, M05 | Setup lists skills, plugins, agents, hooks and servers. Codex folder hooks and agents load | Live-qualified | 2026-12-17, `--test live_approvals` |
 | M05 | MCP server list, add and sign in | Integration-tested | List and add used in the built app. Sign in not tried |
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
 | M14 | Codex changes files itself | Not built |  |

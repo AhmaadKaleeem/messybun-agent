@@ -707,6 +707,51 @@ async fn claude_servers(
         .map_err(text)
 }
 
+/// What a provider loads in a folder the person trusts.
+#[tauri::command]
+async fn provider_setup(
+    app: AppHandle,
+    db: State<'_, Db>,
+    provider: String,
+    account: String,
+    path: String,
+) -> Result<Vec<Value>, String> {
+    if db.lock()?.trust_level(&path).map_err(text)? == 0 {
+        return Err("Trust this folder first.".to_owned());
+    }
+    let (_, home) = profile(&app, &provider, &account)?;
+    let folder = Path::new(&path);
+    if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        return claude::setup(&executable, home.as_deref(), folder)
+            .await
+            .map_err(text);
+    }
+    let executable = discovery::find(Tool::Codex).map_err(text)?;
+    let mut items = codex::setup(&executable, folder, home.as_deref())
+        .await
+        .map_err(text)?;
+    // Codex has no request that lists custom agents, so read where it looks for them.
+    let user = home
+        .or_else(|| std::env::var_os("USERPROFILE").map(|dir| PathBuf::from(dir).join(".codex")));
+    for (from, dir) in [
+        ("from this folder", Some(folder.join(".codex"))),
+        ("yours", user),
+    ] {
+        let Some(Ok(entries)) = dir.map(|dir| std::fs::read_dir(dir.join("agents"))) else {
+            continue;
+        };
+        for file in entries.flatten().map(|entry| entry.path()) {
+            if file.extension().is_some_and(|kind| kind == "toml")
+                && let Some(name) = file.file_stem().and_then(|name| name.to_str())
+            {
+                items.push(serde_json::json!({"group": "Agents", "name": name, "from": from}));
+            }
+        }
+    }
+    Ok(items)
+}
+
 #[tauri::command]
 fn claude_server_sign_in(
     app: AppHandle,
@@ -1161,6 +1206,7 @@ fn main() {
             claude_servers,
             claude_server_sign_in,
             claude_server_add,
+            provider_setup,
             answer_approval
         ])
         .run(tauri::generate_context!())

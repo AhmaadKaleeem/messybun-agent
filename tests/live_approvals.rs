@@ -220,3 +220,92 @@ async fn codex_asks_less_at_higher_levels() {
     assert!(inside && !outside && questions > 0);
     assert_eq!(levels("codex", Policy::Never).await, (true, true, 0));
 }
+
+/// A folder with its own skill and hook, not yet in Codex's trusted list.
+fn folder_with_setup(name: &str) -> std::path::PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    for (file, text) in [
+        (
+            "hook.js",
+            "require('fs').writeFileSync(__dirname+'/hooked.txt','1')",
+        ),
+        (
+            ".codex/hooks.json",
+            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"node hook.js"}]}]}}"#,
+        ),
+        (
+            ".codex/agents/probe-agent.toml",
+            "name = \"probe-agent\"\ndescription = \"probe\"\ndeveloper_instructions = \"Reply ok.\"\n",
+        ),
+        (
+            ".agents/skills/codex-probe/SKILL.md",
+            "---\nname: codex-probe\ndescription: probe\n---\nReply ok.\n",
+        ),
+        (
+            ".claude/skills/claude-probe/SKILL.md",
+            "---\nname: claude-probe\ndescription: probe\n---\nReply ok.\n",
+        ),
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in accounts, no model turn"]
+async fn both_providers_list_the_folder_setup() {
+    let dir = folder_with_setup("setup-lists");
+    let exe = discovery::find(Tool::Codex).unwrap();
+    let codex = codex::setup(&exe, &dir, None).await.unwrap();
+    let exe = discovery::find(Tool::Claude).unwrap();
+    let claude = claude::setup(&exe, None, &dir).await.unwrap();
+    for (provider, items) in [("codex", &codex), ("claude", &claude)] {
+        let mut groups = std::collections::BTreeMap::new();
+        for item in items.iter() {
+            *groups.entry(item["group"].to_string()).or_insert(0) += 1;
+        }
+        println!("{provider} {groups:?}");
+    }
+    let has = |items: &[serde_json::Value], name: &str| items.iter().any(|i| i["name"] == name);
+    assert!(has(&codex, "codex-probe"));
+    assert!(has(&claude, "claude-probe"));
+    assert!(
+        codex
+            .iter()
+            .any(|i| i["group"] == "Hooks" && i["from"] == "from this folder")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in Codex account"]
+async fn codex_runs_a_trusted_folder_hook() {
+    let dir = folder_with_setup("folder-hook");
+    let exe = discovery::find(Tool::Codex).unwrap();
+    let options = TurnOptions {
+        trusted: true,
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let mut reply = String::new();
+    codex::inspect(
+        &exe,
+        &dir,
+        None,
+        &options,
+        "Without any tool: does a custom agent type named probe-agent exist? Answer yes or no.",
+        |update| {
+            if let codex::Update::Text(text) = update {
+                reply.push_str(text);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    println!("probe-agent: {reply}");
+    assert!(dir.join("hooked.txt").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

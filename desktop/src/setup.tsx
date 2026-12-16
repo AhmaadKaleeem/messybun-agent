@@ -16,7 +16,51 @@ function described(server: Server) {
   return { title: server.name, from: "added on this computer" };
 }
 
-export function Setup({ folder, name, account }: { folder: string; name: string; account: string }) {
+type Item = { group: string; name: string; from: string };
+
+/** What one provider loads here. It asks the provider only when the person opens it. */
+function Loaded({ folder, provider, account }: { folder: string; provider: "claude" | "codex"; account: string }) {
+  const [items, setItems] = useState<Item[]>();
+  const [error, setError] = useState("");
+  const [find, setFind] = useState("");
+  const asked = useRef(false);
+  function load() {
+    if (asked.current) return;
+    asked.current = true;
+    setError("");
+    void invoke<Item[]>("provider_setup", { path: folder, provider, account })
+      .then(setItems)
+      .catch((reason) => { asked.current = false; setError(String(reason)); });
+  }
+  const wanted = find.trim().toLowerCase();
+  const shown = (items ?? []).filter((item) => `${item.name} ${item.from}`.toLowerCase().includes(wanted));
+  const groups = [...new Set(shown.map((item) => item.group))];
+  return (
+    <details className="loaded" onToggle={(event) => { if (event.currentTarget.open) load(); }}>
+      <summary>{NAME[provider]}</summary>
+      {!items && !error && <p className="quiet">Asking {NAME[provider]}.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {items && <input aria-label={`Find in ${NAME[provider]}`} placeholder="Find by name" value={find} onChange={(event) => setFind(event.target.value)} />}
+      {items && groups.length === 0 && <p className="quiet">{wanted ? "No name matches." : "Nothing is loaded."}</p>}
+      {groups.map((group) => {
+        const rows = shown.filter((item) => item.group === group);
+        return (
+          <details key={group}>
+            <summary>{group}<span>{rows.length}</span></summary>
+            <ul className="servers">
+              {rows.map((item, index) => (
+                <li key={`${item.name} ${index}`}><span>{item.name}<small>{item.from}</small></span></li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+    </details>
+  );
+}
+
+export function Setup({ folder, name, accounts }: { folder: string; name: string; accounts: { claude: string; codex: string } }) {
+  const account = accounts.claude;
   const [rules, setRules] = useState<Rule[]>([]);
   const [servers, setServers] = useState<Server[]>();
   const [error, setError] = useState("");
@@ -99,6 +143,9 @@ export function Setup({ folder, name, account }: { folder: string; name: string;
           </div>
           <p className="quiet">It is added for this folder. For claude.ai connectors, add them in your claude.ai settings. For a server that runs on this computer, or to remove one, use claude mcp in a terminal.</p>
           {error && <p className="error" role="alert">{error}</p>}
+          <h3>Loaded in this folder</h3>
+          <Loaded folder={folder} provider="claude" account={accounts.claude} />
+          <Loaded folder={folder} provider="codex" account={accounts.codex} />
           <div className="actions">
             <button type="button" className="btn" onClick={() => dialog.current?.close()}>Close</button>
           </div>

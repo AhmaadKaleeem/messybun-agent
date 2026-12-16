@@ -26,14 +26,27 @@ The person chooses one level for each trusted folder. A checkpoint is saved firs
 ## MCP servers
 Setup can add an https server for the folder with `claude mcp add`. Sign in opens `claude mcp login` in its own terminal. The app does not remove servers.
 
+## Loaded in this folder
+Setup lists what each provider loads. No model turn runs.
+
+| Provider | Source | Lists |
+|---|---|---|
+| Claude Code | `initialize` control request, `claude plugin list --json`, settings files | skills and commands, agents, plugins, hooks |
+| Codex | `skills/list`, `plugin/list` (local), `hooks/list`, `mcpServerStatus/list`, `agents` folders | skills, plugins, hooks, servers, agents |
+
+- Claude Code hooks from plugins are not listed one by one.
+- Codex App Server has no request for custom prompts. Use a skill.
+
+## Folder hooks and agents in Codex
+Codex skips a folder's `.codex` until it trusts the folder and each hook. A trusted turn passes both as `-c` overrides for that run. The person's `config.toml` does not change. Changed hooks run without a new review.
+
 ## Limits
 - Hooks and the allow rules in the person's own settings run without a prompt in Messy Bun. The trust dialog says this.
 - A command that the person allows can change anything that the person can change. It is not limited to the folder.
 - A read-only folder keeps the earlier restrictions unchanged. For Codex, a read-only turn already reads the person's own Codex configuration.
-- The app lists Claude Code MCP servers only. It does not list skills, plugins, hooks, agents or commands. Removing trust removes all rules of the folder.
+- Removing trust removes all rules of the folder.
 - A server state is a connection check. It is not a safety review.
 - A project `.mcp.json` server loads in a trusted folder, although `claude mcp list` shows it as waiting for approval.
-- Codex hooks in the folder's own `.codex` directory did not load in a live probe on 2026-12-17. Codex hooks in the person's Codex home load.
 - A Codex file change is never saved as a rule, because the same file name can carry new content.
 
 ## Checks
@@ -45,9 +58,9 @@ Setup can add an https server for the folder with `claude mcp add`. Sign in open
 |---|---|---|
 | Skills | Loaded from the folder | Loaded from `.agents/skills` |
 | Project instructions | `CLAUDE.md` read | `AGENTS.md` read |
-| Hooks in the folder | Ran | Did not load |
-| Custom agents and commands | Listed at start | Not checked |
+| Hooks in the folder | Ran | Ran, with the session override |
+| Custom agents and commands | Listed at start | Folder agent seen. No custom prompts request |
 | MCP tool call | Asks, deny holds | Asks. Probed with a server passed on the command line |
 | File change | Asks as a tool call | Asks with the diff, deny holds |
 
-The built app was driven on Windows with Claude Code: trust, server list, Allow, Always allow, saved rule, Remove and Deny. Codex was not driven in the built app.
+The built app was driven on Windows with Claude Code: trust, server list, Allow, Always allow, saved rule, Remove and Deny. With Codex: Setup lists, folder hook, approval card and Allow once.

@@ -161,6 +161,112 @@ pub async fn mcp_servers(
     Ok(mcp_states(&String::from_utf8_lossy(&reply)))
 }
 
+/// The skills, commands, agents, plugins and hooks Claude Code loads in a folder. No model
+/// turn runs. It loads the folder's setup, so ask only for a trusted folder.
+pub async fn setup(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+) -> io::Result<Vec<Value>> {
+    let start_spec = spec(executable, home, folder).args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]);
+    let mut run = start(&start_spec)?;
+    let mut input = run.stdin()?;
+    let mut lines = run.stdout()?.take(8 * 1024 * 1024).lines();
+    let loaded = run
+        .finish("Claude setup query", Some(Duration::from_secs(60)), async {
+            let request = json!({"type":"control_request","request_id":"setup",
+                "request":{"subtype":"initialize"}});
+            input.write_all(format!("{request}\n").as_bytes()).await?;
+            while let Some(line) = lines.next_line().await? {
+                let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if message["type"] == "control_response" {
+                    drop(input);
+                    return Ok(message["response"]["response"].take());
+                }
+            }
+            Err(io::Error::other("Claude Code did not report its setup"))
+        })
+        .await?;
+
+    let list = spec(executable, home, folder).args(["plugin", "list", "--json"]);
+    let mut run = start(&list)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(1024 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude plugin list",
+        Some(Duration::from_secs(30)),
+        output.read_to_end(&mut reply),
+    )
+    .await?;
+    let plugins = serde_json::from_slice(&reply).unwrap_or_default();
+
+    let user = home.map(Path::to_path_buf).or_else(|| {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(|profile| Path::new(&profile).join(".claude"))
+    });
+    let settings: Vec<(&str, Value)> = [
+        ("yours", user.map(|dir| dir.join("settings.json"))),
+        (
+            "from this folder",
+            Some(folder.join(".claude/settings.json")),
+        ),
+        (
+            "from this folder",
+            Some(folder.join(".claude/settings.local.json")),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(from, path)| {
+        let text = std::fs::read(path?).ok()?;
+        Some((from, serde_json::from_slice(&text).ok()?))
+    })
+    .collect();
+    Ok(setup_items(&loaded, &plugins, &settings))
+}
+
+pub fn setup_items(loaded: &Value, plugins: &Value, settings: &[(&str, Value)]) -> Vec<Value> {
+    let item =
+        |group: &str, name: &str, from: String| json!({"group": group, "name": name, "from": from});
+    let mut items = Vec::new();
+    for (key, group) in [("commands", "Skills and commands"), ("agents", "Agents")] {
+        for entry in loaded[key].as_array().into_iter().flatten() {
+            let Some(name) = entry["name"].as_str() else {
+                continue;
+            };
+            let from = name
+                .split_once(':')
+                .map(|(plugin, _)| format!("from the {plugin} plugin"));
+            items.push(item(group, name, from.unwrap_or_default()));
+        }
+    }
+    for plugin in plugins.as_array().into_iter().flatten() {
+        if plugin["enabled"] != true && plugin["projectEnabled"] != true {
+            continue;
+        }
+        if let Some(id) = plugin["id"].as_str() {
+            let (name, market) = id.split_once('@').unwrap_or((id, ""));
+            items.push(item("Plugins", name, market.to_owned()));
+        }
+    }
+    for (from, file) in settings {
+        for event in file["hooks"].as_object().into_iter().flatten() {
+            items.push(item("Hooks", event.0, (*from).to_owned()));
+        }
+    }
+    items
+}
+
 /// Sign in to one server. Claude Code asks for a real terminal here, so it gets its own window.
 pub fn mcp_login(
     executable: &Path,
