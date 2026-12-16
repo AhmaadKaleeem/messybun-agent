@@ -8,20 +8,30 @@ use std::time::{Duration, Instant};
 
 use messy_bun::accounts::{self, Provider};
 use messy_bun::checkpoints::Checkpoints;
-use messy_bun::codex::{TurnOptions, Update};
+use messy_bun::codex::{Ask, TurnOptions, Update};
 use messy_bun::discovery::{self, Tool};
 use messy_bun::git::Repo;
 use messy_bun::store::{ExecutionEvidence, NewRun, Store};
 use messy_bun::{claude, codex, commands, edits};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 /// Cancel handles for runs in progress, keyed by the UI's task ID.
 #[derive(Default)]
 struct Runs(Mutex<HashMap<String, oneshot::Sender<()>>>);
+
+/// Questions a trusted turn is waiting on, keyed by question ID, with the run that asked.
+/// A dropped sender means no.
+#[derive(Default)]
+struct Approvals(Mutex<HashMap<String, (String, oneshot::Sender<Verdict>)>>);
+
+struct Verdict {
+    allow: bool,
+    always: bool,
+}
 
 #[derive(Default)]
 struct Installer(tokio::sync::Mutex<()>);
@@ -121,6 +131,7 @@ fn options(model: Option<String>, effort: Option<String>) -> Result<TurnOptions,
         effort,
         resume: None,
         edits: false,
+        ..Default::default()
     })
 }
 
@@ -248,7 +259,10 @@ async fn sign_in(
 /// Runs the official winget package in a window the person can read and close.
 #[tauri::command]
 async fn install_tool(provider: String, installer: State<'_, Installer>) -> Result<(), String> {
-    let _active = installer.0.try_lock().map_err(|_| "An installation is already running.")?;
+    let _active = installer
+        .0
+        .try_lock()
+        .map_err(|_| "An installation is already running.")?;
     let tool = match Provider::parse(&provider).map_err(text)? {
         Provider::Codex => Tool::Codex,
         Provider::Claude => Tool::Claude,
@@ -263,7 +277,9 @@ async fn install_tool(provider: String, installer: State<'_, Installer>) -> Resu
     command.creation_flags(0x10); // CREATE_NEW_CONSOLE
     let status = command.status().await.map_err(text)?;
     if !status.success() {
-        return Err(format!("Windows could not finish the installation ({status})."));
+        return Err(format!(
+            "Windows could not finish the installation ({status})."
+        ));
     }
     Ok(())
 }
@@ -333,13 +349,21 @@ async fn run_task(
     edits: bool,
     on_output: Channel<String>,
     on_step: Channel<String>,
+    on_ask: Channel<Value>,
+    approvals: State<'_, Approvals>,
 ) -> Result<String, String> {
     let (provider, home) = profile(&app, &provider, &account)?;
+    let trusted = db.lock()?.trusted(&project).map_err(text)?;
+    // Trust covers file changes, and asks for them.
+    let edits = edits && !trusted;
     if edits && !matches!(provider, Provider::Claude) {
         return Err("Only Claude Code can change files itself for now.".to_owned());
     }
     let mut options = options(model, effort)?;
     options.edits = edits;
+    options.trusted = trusted;
+    let (approve, mut asked) = mpsc::unbounded_channel::<Ask>();
+    options.approve = Some(approve);
     let path = Path::new(&project)
         .canonicalize()
         .map_err(|_| "Could not open that project folder.".to_owned())?;
@@ -355,7 +379,7 @@ async fn run_task(
         effort: options.effort.as_deref().unwrap_or_default(),
         project: &project,
         prompt: &question,
-        may_write: edits,
+        may_write: edits || trusted,
     };
     let (instructions, continuation) = {
         let store = db.lock()?;
@@ -421,14 +445,14 @@ async fn run_task(
     // Set once the folder has been saved, so what changed can be listed afterwards.
     let mut before = None;
     let run = async {
-        if edits {
+        if edits || trusted {
             // Nothing may change unless the folder could be saved first.
             let history = app.state::<History>();
             let _turn = history.0.lock().await;
             let saved = checkpoints(&app, &project)
                 .await
                 .map_err(std::io::Error::other)?
-                .save("Before Claude Code changes files")
+                .save("Before a provider changes files")
                 .await?;
             before = Some(saved.id);
         }
@@ -459,11 +483,68 @@ async fn run_task(
             }
         }
     };
+    let mut decided = Vec::new();
+    let asking = async {
+        let mut count = 0;
+        while let Some(ask) = asked.recv().await {
+            let name = provider.name();
+            let saved = ask.rememberable
+                && db
+                    .lock()
+                    .and_then(|store| store.allowed(&project, name, &ask.action).map_err(text))
+                    .unwrap_or(false);
+            let (allow, label) = if saved {
+                (true, "Allowed by your saved rule")
+            } else {
+                count += 1;
+                let question = format!("{id}-{count}");
+                let (answer, answered) = oneshot::channel();
+                let shown = approvals.0.lock().is_ok_and(|mut waiting| {
+                    waiting.insert(question.clone(), (id.clone(), answer));
+                    on_ask
+                        .send(json!({"id": question, "run": id, "action": ask.action,
+                            "rememberable": ask.rememberable}))
+                        .is_ok()
+                });
+                let verdict = match answered.await {
+                    Ok(verdict) if shown => verdict,
+                    _ => Verdict {
+                        allow: false,
+                        always: false,
+                    },
+                };
+                if verdict.allow && verdict.always && ask.rememberable {
+                    // A rule that could not be saved only means the app asks again.
+                    let _ = db
+                        .lock()
+                        .and_then(|store| store.allow(&project, name, &ask.action).map_err(text));
+                }
+                match verdict.allow {
+                    true => (true, "You allowed"),
+                    false => (false, "You denied"),
+                }
+            };
+            let what = ask.action.lines().take(2).collect::<Vec<_>>().join(" ");
+            let line = format!("{label} {}", what.chars().take(200).collect::<String>());
+            let _ = on_step.send(line.clone());
+            decided.push(line);
+            let _ = ask.reply.send(allow);
+        }
+        std::future::pending::<()>().await
+    };
     // Dropping the run future kills the provider's whole process tree.
     let result = tokio::select! {
         result = run => result.map_err(text),
         _ = cancelled => Err("cancelled".to_owned()),
+        _ = asking => Err("The approval channel closed.".to_owned()),
     };
+    if let Ok(mut waiting) = approvals.0.lock() {
+        waiting.retain(|_, (run, _)| *run != id);
+    }
+    if !decided.is_empty() {
+        steps.append(&mut decided);
+        db.lock()?.steps(&id, &steps).map_err(text)?;
+    }
     if let Ok(mut active) = runs.0.lock() {
         active.remove(&id);
     }
@@ -575,6 +656,28 @@ async fn delete_project(
         .app_data_dir()
         .map_err(|_| "Could not find the app data folder.".to_owned())?;
     messy_bun::checkpoints::forget(&data, Path::new(&path)).map_err(text)
+}
+
+#[tauri::command]
+fn trust_folder(db: State<'_, Db>, path: String, trusted: bool) -> Result<(), String> {
+    db.lock()?.set_trusted(&path, trusted).map_err(text)
+}
+
+#[tauri::command]
+fn answer_approval(
+    approvals: State<'_, Approvals>,
+    id: String,
+    allow: bool,
+    always: bool,
+) -> Result<(), String> {
+    let (_, answer) = approvals
+        .0
+        .lock()
+        .map_err(|_| "Approval state is unavailable.".to_owned())?
+        .remove(&id)
+        .ok_or_else(|| "That question is no longer open.".to_owned())?;
+    let _ = answer.send(Verdict { allow, always });
+    Ok(())
 }
 
 #[tauri::command]
@@ -932,6 +1035,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Runs::default())
+        .manage(Approvals::default())
         .manage(Installer::default())
         .manage(History::default())
         .setup(|app| {
@@ -979,7 +1083,9 @@ fn main() {
             list_projects,
             open_project,
             delete_project,
-            set_instructions
+            set_instructions,
+            trust_folder,
+            answer_approval
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start Messy Bun Agent");

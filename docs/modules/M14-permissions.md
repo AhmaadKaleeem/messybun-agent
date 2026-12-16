@@ -20,6 +20,7 @@ This first control, since removed, requested a Git version check. The decision s
 
 ## Related files
 
+- [M14 native setup and provider approvals](M14-provider-approvals.md), decided 2026-12-17.
 - [M14 typed commands](M14-commands.md), built 2026-12-15.
 - [M14 direct edits by Claude Code](M14-direct-edits.md), built 2026-12-15.
 

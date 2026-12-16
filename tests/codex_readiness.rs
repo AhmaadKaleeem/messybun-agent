@@ -159,6 +159,7 @@ async fn a_read_only_turn_streams_only_its_own_output_and_disallows_approval() {
         model: Some("model-a".into()),
         effort: Some("low".into()),
         edits: false,
+        ..Default::default()
     };
     let (result, ()) = tokio::join!(
         run_read_only_turn(

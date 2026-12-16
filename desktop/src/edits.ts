@@ -14,6 +14,9 @@ the new lines
 The BEFORE text must appear only once in the file. Leave it empty to create a new file. The user decides whether each change is made. Explain the change in plain words outside the block.
 Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;
 
+/** Sent in a folder the person trusts, where actions can be asked for. */
+export const TRUSTED_RULES = `You can use your tools in this folder, including your skills, plugins and connected servers. The person may be asked before an action runs. If they deny it, do not look for another way. Say in plain words what you changed and why.`;
+
 /** Sent instead of EDIT_RULES when the person lets the provider change files itself. */
 export const DIRECT_RULES = `You can read and change files in this folder. Make the changes yourself with your file tools, then say in plain words what you changed and why. You cannot run programs. Some files are protected and will be refused. Say so when that happens and do not look for another way.
 Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;

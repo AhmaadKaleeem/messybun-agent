@@ -1,9 +1,11 @@
 // Adapted from Happier's Codex App Server client and the Messy Bun prototype.
 // See THIRD_PARTY.md and licenses/happier-MIT.txt.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::oneshot;
 
 use serde_json::{Value, json};
 use tokio::io::{
@@ -251,6 +253,32 @@ pub struct TurnOptions {
     pub resume: Option<String>,
     /// Let the provider change files itself. Off unless the person turned it on.
     pub edits: bool,
+    /// The person trusts this folder: load their own setup and ask before actions.
+    pub trusted: bool,
+    /// Where a trusted turn asks. Without it every request is refused.
+    pub approve: Option<UnboundedSender<Ask>>,
+}
+
+/// One action a provider wants to take. A dropped reply means no.
+#[derive(Debug)]
+pub struct Ask {
+    pub action: String,
+    /// Whether the same text later means the same action, so it may be saved as a rule.
+    pub rememberable: bool,
+    pub reply: oneshot::Sender<bool>,
+}
+
+pub(crate) async fn ask(options: &TurnOptions, action: String, rememberable: bool) -> bool {
+    let Some(approve) = &options.approve else {
+        return false;
+    };
+    let (reply, answer) = oneshot::channel();
+    let ask = Ask {
+        action,
+        rememberable,
+        reply,
+    };
+    approve.send(ask).is_ok() && answer.await.unwrap_or(false)
 }
 
 /// What a running turn reports as it goes.
@@ -352,8 +380,14 @@ pub async fn run_read_only_turn(
             "Codex native subscription required",
         ));
     }
-    // A resumed thread is held to the same read-only rules as a new one.
-    let mut params = json!({ "sandbox": "read-only", "approvalPolicy": "never" });
+    // A resumed thread is held to the same rules as a new one. A trusted folder keeps the
+    // read-only sandbox, so anything that writes has to ask first.
+    let policy = if options.trusted {
+        "on-request"
+    } else {
+        "never"
+    };
+    let mut params = json!({ "sandbox": "read-only", "approvalPolicy": policy });
     let method = match &options.resume {
         Some(thread) => {
             params["threadId"] = json!(thread);
@@ -375,7 +409,7 @@ pub async fn run_read_only_turn(
         "id": 4, "method": "turn/start",
         "params": {
             "threadId": thread_id, "input": [{ "type": "text", "text": prompt, "text_elements": [] }],
-            "approvalPolicy": "never",
+            "approvalPolicy": policy,
             "sandboxPolicy": { "type": "readOnly", "networkAccess": false }
         }
     });
@@ -409,12 +443,25 @@ pub async fn run_read_only_turn(
     let mut early_events = early_events.into_iter();
     let mut commentary_items = HashSet::new();
     let mut reported_command = false;
+    let mut file_changes = HashMap::new();
     loop {
         let message = match early_events.next() {
             Some(message) => message,
             None => read_message(&mut input).await?,
         };
         if let Some(request_id) = server_request_id(&message) {
+            if options.trusted {
+                let reply = decide(options, &message, &file_changes).await;
+                let mut answer = json!({ "id": request_id });
+                match reply {
+                    Some(result) => answer["result"] = result,
+                    None => {
+                        answer["error"] = json!({ "code": -32601, "message": "Not supported" });
+                    }
+                }
+                send(&mut output, answer).await?;
+                continue;
+            }
             match message["method"].as_str() {
                 Some(
                     "item/commandExecution/requestApproval" | "item/fileChange/requestApproval",
@@ -452,6 +499,17 @@ pub async fn run_read_only_turn(
             }
             Some("item/started") if params["turnId"] == turn_id => {
                 let item = &params["item"];
+                if item["type"] == "fileChange"
+                    && let Some(id) = item["id"].as_str()
+                {
+                    let paths: Vec<&str> = item["changes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|change| change["path"].as_str())
+                        .collect();
+                    file_changes.insert(id.to_owned(), paths.join("\n"));
+                }
                 let line = match item["type"].as_str() {
                     Some("agentMessage") if item["phase"] == "commentary" => {
                         if let Some(id) = item["id"].as_str() {
@@ -502,6 +560,43 @@ pub async fn run_read_only_turn(
             _ => {}
         }
     }
+}
+
+/// The reply to a provider's request in a trusted folder. `None` for a request this
+/// app does not know.
+async fn decide(
+    options: &TurnOptions,
+    message: &Value,
+    file_changes: &HashMap<String, String>,
+) -> Option<Value> {
+    let params = &message["params"];
+    let text = |name: &str| params[name].as_str().unwrap_or_default();
+    let verdict = |yes: bool| if yes { "accept" } else { "decline" };
+    Some(match message["method"].as_str()? {
+        "item/commandExecution/requestApproval" => {
+            let command = text("command");
+            let yes = if command.is_empty() {
+                false
+            } else {
+                ask(options, format!("{command}\nin {}", text("cwd")), true).await
+            };
+            json!({ "decision": verdict(yes) })
+        }
+        "item/fileChange/requestApproval" => {
+            let paths = file_changes.get(text("itemId"));
+            let paths = paths.map(String::as_str).unwrap_or("files not named");
+            // The request does not carry the new content, so it is never saved as a rule.
+            let yes = ask(options, format!("Change files\n{paths}"), false).await;
+            json!({ "decision": verdict(yes) })
+        }
+        "mcpServer/elicitation/request" => {
+            let action = format!("{}\n{}", text("serverName"), text("message"));
+            json!({ "action": verdict(ask(options, action, false).await) })
+        }
+        // Grants nothing beyond the sandbox the turn started with.
+        "item/permissions/requestApproval" => json!({ "permissions": {} }),
+        _ => return None,
+    })
 }
 
 fn relevant_turn_event(message: &Value) -> bool {

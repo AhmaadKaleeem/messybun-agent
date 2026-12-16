@@ -64,6 +64,13 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE command_requests ADD COLUMN run_id TEXT REFERENCES runs(id) ON DELETE CASCADE;
      ALTER TABLE command_requests ADD COLUMN project_root TEXT;",
     "CREATE TABLE legacy_history_import (completed INTEGER PRIMARY KEY CHECK (completed = 1));",
+    "ALTER TABLE projects ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE approval_rules (
+        project TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        action TEXT NOT NULL,
+        PRIMARY KEY (project, provider, action)
+     );",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -965,7 +972,7 @@ impl Store {
             ));
         }
         let change = self.0.unchecked_transaction().map_err(failed)?;
-        for table in ["runs", "command_requests"] {
+        for table in ["runs", "command_requests", "approval_rules"] {
             change
                 .execute(&format!("DELETE FROM {table} WHERE project = ?1"), [path])
                 .map_err(failed)?;
@@ -980,11 +987,17 @@ impl Store {
     pub fn projects(&self) -> io::Result<Vec<Value>> {
         let mut query = self
             .0
-            .prepare("SELECT path, instructions FROM projects ORDER BY opened DESC, rowid DESC")
+            .prepare(
+                "SELECT path, instructions, trusted FROM projects ORDER BY opened DESC, rowid DESC",
+            )
             .map_err(failed)?;
         let rows = query
             .query_map([], |row| {
-                Ok(json!({"path": row.get::<_, String>(0)?, "instructions": row.get::<_, String>(1)?}))
+                Ok(json!({
+                    "path": row.get::<_, String>(0)?,
+                    "instructions": row.get::<_, String>(1)?,
+                    "trusted": row.get::<_, bool>(2)?,
+                }))
             })
             .map_err(failed)?;
         rows.collect::<Result<_, _>>().map_err(failed)
@@ -1034,6 +1047,58 @@ impl Store {
             }
         }
         Ok(sections.join("\n\n"))
+    }
+
+    /// Trust lets providers load the person's own setup in this folder. Removing it also
+    /// forgets the saved approvals.
+    pub fn set_trusted(&self, path: &str, trusted: bool) -> io::Result<()> {
+        self.open_project(path)?;
+        self.0
+            .execute(
+                "UPDATE projects SET trusted = ?2 WHERE path = ?1",
+                params![path, trusted],
+            )
+            .map_err(failed)?;
+        if !trusted {
+            self.0
+                .execute("DELETE FROM approval_rules WHERE project = ?1", [path])
+                .map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    pub fn trusted(&self, path: &str) -> io::Result<bool> {
+        self.0
+            .query_row(
+                "SELECT trusted FROM projects WHERE path = ?1",
+                [path],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(|trusted| trusted.unwrap_or(false))
+            .map_err(failed)
+    }
+
+    /// Exact text only: any change in the action asks again.
+    pub fn allowed(&self, project: &str, provider: &str, action: &str) -> io::Result<bool> {
+        self.0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM approval_rules
+                 WHERE project = ?1 AND provider = ?2 AND action = ?3)",
+                [project, provider, action],
+                |row| row.get(0),
+            )
+            .map_err(failed)
+    }
+
+    pub fn allow(&self, project: &str, provider: &str, action: &str) -> io::Result<()> {
+        self.0
+            .execute(
+                "INSERT OR IGNORE INTO approval_rules (project, provider, action) VALUES (?1, ?2, ?3)",
+                [project, provider, action],
+            )
+            .map(|_| ())
+            .map_err(failed)
     }
 
     pub fn set_instructions(&self, path: &str, instructions: &str) -> io::Result<()> {

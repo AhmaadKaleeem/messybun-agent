@@ -1,6 +1,6 @@
 # Implementation status
 
-The only record of what is built and verified. What each module owns and how it is accepted is in [MODULES.md](MODULES.md). Last updated 2026-12-16.
+The only record of what is built and verified. What each module owns and how it is accepted is in [MODULES.md](MODULES.md). Last updated 2026-12-17.
 
 Basis: the module audit of 2026-12-15 comes from the code and from earlier verification evidence, not from a fresh test run of each capability. Later rows that name a new test were run on that date.
 
@@ -29,27 +29,27 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M32 | Find tools, including the npm shim | Live-qualified | 2026-12-16 on this computer: Codex, Claude Code, Git and WinGet found and versions read (`--test discovery -- --ignored`). [Spec](modules/M32-discovery.md) |
 | M32 | Install a missing tool through winget | Fixture-tested | 2026-12-16: both package IDs exist in the winget source and every flag is accepted by this winget. Accounts confirm, installing, recheck and version flow driven in the browser pane with the Tauri commands faked. A real install was not run, because both tools are already here outside winget and it would add a second copy |
 | M32 | Sign in from inside the app | Live-qualified | 2026-12-16: both real sign-ins start with an empty profile, Codex gives its official page and Claude Code waits, nothing is signed in (`--test live_sign_in -- --ignored`). Owner still has to complete a full sign in for either provider |
-| M04 | Read only turn, streaming, stop | Live-qualified | Explicit model and effort, approvals, native writes. [Spec](modules/M04-codex.md) |
-| M04 | Native skills, plugins, MCP, hooks, agents, commands | Not built | Read only settings limit them today, and this has not been checked per item |
+| M04 | Read only turn, streaming, stop | Live-qualified | Explicit model and effort passed live on 2026-12-17. Not built: approvals, native writes. [Spec](modules/M04-codex.md) |
+| M04 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Codex skills seen live. Hooks, agents, commands and MCP calls not checked per item |
 | M05 | Read only turn, streaming, stop, resume (model haiku) | Live-qualified | Approvals, native writes. [Spec](modules/M05-claude.md) |
-| M05 | Native skills, plugins, MCP, hooks, agents, commands | Not built | Read only turns use `--restricted` and no MCP servers, so settings file hooks, keys and MCP are not loaded |
+| M05 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Skills, plugins and MCP servers seen at start on 2026-12-17. Hooks, agents, commands and MCP calls not checked per item |
 | M07 | Add, rename, remove and check profiles | Integration-tested | Two signed-in accounts live. [Spec](modules/M07-accounts.md) |
 | M07 | Priority, groups, project and model restrictions | Not built | |
 | M08 | Model list from the account | Live-qualified | |
-| M08 | Effort choice passed to the provider | Fixture-tested | A live run with each effort setting |
+| M08 | Effort choice passed to the provider | Live-qualified | 2026-12-17: every effort the account reports was accepted and answered. Claude: low, medium, high, xhigh, max (`live_claude`). Codex gpt-6.3-astra: low, medium, high, xhigh, max, ultra, persistent (`live_codex_turns`) |
 | M10 | One transcript across providers, steps on each turn | Fixture-tested | A live Claude file read was seen. [Spec](modules/M10-conversations.md) |
 | M11 | Resume a Claude session after restart | Live-qualified | [Spec](modules/M11-sessions.md) |
-| M11 | Resume a Codex session, account-bound handles | Fixture-tested | A live Codex resume |
+| M11 | Resume a Codex session, account-bound handles | Live-qualified | 2026-12-17: a follow-up resumed the same Codex session (`live_codex_turns`). Account binding is fixture-tested. Two accounts live not run |
 | M23 | Bounded incremental context, notes, file receipts, command exit results | Integration-tested | File revisions and test results in the packet, a list of what was left out. [Spec](modules/M23-context.md) |
-| M24 | Switch provider or account in one conversation | Integration-tested | Live round trip. 2026-12-15 the Claude turn passed and the Codex turn was refused for lack of credits. [Spec](modules/M24-handoffs.md) |
+| M24 | Switch provider or account in one conversation | Live-qualified | 2026-12-17: Claude, Codex, Claude round trip passed (`live_continuity`). Switching between two accounts live not run. [Spec](modules/M24-handoffs.md) |
 | M25 | Project instructions, decision and open requirement lines | Integration-tested | A screen for confirmed decisions, their source and revision, outdated entries. [Spec](modules/M25a-memory.md) |
 | M16 | Save, compare, restore without touching the person's Git | Integration-tested | Restore edge cases qualified 2026-12-15. Inside the built app. Line by line differences. [Spec](modules/M16-checkpoints.md) |
 | M14 | Approval ledger, one decision per exact command | Integration-tested | [Spec](modules/M14-permissions.md) |
 | M14 | Sandbox boundary and Stop for a command | Live-qualified | 2026-12-15, `cargo test --locked --test live_commands -- --ignored`. Needs Codex's protected mode |
 | M14 | Commands box: type, review, run, stop | Fixture-tested | Use in the built app |
-| M14 | Approvals asked by a provider, saved rules | Not built | |
+| M14 | Approvals asked by a provider, saved rules | Live-qualified | 2026-12-17, shell commands, both providers, `--test live_approvals`. File change and MCP requests not tried live. The card on screen is fixture-tested, not tried in the built app |
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
-| M14 | Codex changes files itself | Not built | Needs Codex credits to test |
+| M14 | Codex changes files itself | Not built |  |
 | M15 | Proposed changes with Keep and Undo | Integration-tested | A live model producing the change format. Delete, rename, comments, review of native writes |
 | M17 | Offline init, status, commit, history, differences, put a file back | Integration-tested | Use in the built app. Branches, stash, merge, tags, worktrees, revert, remotes, GitHub. [Spec](modules/M17-git.md) |
 | M12 | Attachments | Not built | |
@@ -60,7 +60,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | Module | Capability | Level | Not built or not verified |
 |---|---|---|---|
 | M09 | Claude plan, models and usage windows | Live-qualified | Comparison with the provider's own screen. [Spec](modules/M09-quota.md) |
-| M09 | Codex usage | Fixture-tested | Live comparison |
+| M09 | Codex usage | Live-qualified | 2026-12-17: the account returned its 5 hour and weekly windows (`live_codex_turns`). Comparison with the provider's own screen |
 | M06, M13, M19, M20, M21, M22, M27, M28, M29, M30 | | Not built | |
 
 ## Known limits
@@ -72,7 +72,6 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 
 ## Waiting for the owner
 - A full sign in through the app, and a walkthrough in the built app, including one command run.
-- Codex credits, for the live round trip (`cargo test --locked --test live_continuity -- --ignored`).
 - A second signed-in account.
 - Agreement to Anthropic's Commercial Terms before a public release.
 

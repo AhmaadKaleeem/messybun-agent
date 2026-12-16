@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
-import { diff, DIRECT_RULES, EDIT_RULES, parse, visible, type Edit } from "./edits";
+import { diff, DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible, type Edit } from "./edits";
 import {
   accountLabel, chatOf, load, PROVIDER_NAME, STATUS_TEXT, trouble,
   type Account, type Decision, type Provider, type Task,
@@ -14,7 +14,7 @@ import { Commits } from "./commits";
 import { Commands } from "./commands";
 import { useSignIn } from "./signin";
 
-type Project = { path: string; instructions: string };
+type Project = { path: string; instructions: string; trusted: boolean };
 type Model = { id: string; name: string; efforts: string[] };
 type Limit = { label: string; used: number; resets: string | number | null };
 type Overview = { plan: string | null; models: Model[]; limits: Limit[] };
@@ -361,6 +361,42 @@ function RemoveFolder({ name, error, onHide, onDelete, onClose }: { name: string
   );
 }
 
+type Ask = { id: string; run: string; action: string; rememberable: boolean; folder: string; provider: Provider };
+
+/** A question a provider is waiting on. Nothing runs until it is answered. */
+function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (allow: boolean, always: boolean) => void }) {
+  return (
+    <div className="ask" role="alertdialog" aria-label={`${PROVIDER_NAME[ask.provider]} asks to act`}>
+      <p>{PROVIDER_NAME[ask.provider]} asks to do this in {folderName(ask.folder)}</p>
+      <pre tabIndex={0}>{ask.action}</pre>
+      <div className="actions">
+        <button type="button" className="btn" onClick={() => onAnswer(false, false)}>Deny</button>
+        {ask.rememberable && <button type="button" className="btn" title="Only this exact text in this folder" onClick={() => onAnswer(true, true)}>Always allow this</button>}
+        <button type="button" className="btn primary" onClick={() => onAnswer(true, false)}>Allow once</button>
+      </div>
+    </div>
+  );
+}
+
+function TrustFolder({ name, onTrust, onClose }: { name: string; onTrust: () => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog ref={dialog} className="instructions" aria-labelledby="trust-title" onClose={onClose}>
+      <div className="body">
+        <h2 id="trust-title">Do you trust {name}?</h2>
+        <p>Claude Code and Codex will load your own setup here, with your skills, plugins, servers, hooks and the files in this folder that configure them.</p>
+        <p>They ask before an action your own rules do not already allow. Your hooks and allowed tools run without asking.</p>
+        <p className="quiet">An action you allow can change anything you can change on this computer. Trust only folders you know.</p>
+        <div className="actions">
+          <button type="button" className="btn" autoFocus onClick={() => dialog.current?.close()}>Cancel</button>
+          <button type="button" className="btn primary" onClick={() => { onTrust(); dialog.current?.close(); }}>Trust this folder</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function ChangeCard({ review, position, busy, error, onKeep, onReject, onUndo, onAskAgain }: {
   review: Review; position: string; busy: string; error: string;
   onKeep: (event: ReactMouseEvent) => void; onReject: (event: ReactMouseEvent) => void;
@@ -430,6 +466,8 @@ function Workspace() {
   // The folder and account the person let change files. Never remembered after closing.
   const [editsFor, setEditsFor] = useState("");
   const [project, setProject] = useState(() => stored("messy-bun.project", ""));
+  const [asks, setAsks] = useState<Ask[]>([]);
+  const [trusting, setTrusting] = useState("");
   const [prompt, setPrompt] = useState("");
   const [search, setSearch] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -489,7 +527,8 @@ function Workspace() {
     ?? (unusable(accounts[0]) ? accounts.find((a) => stateOf(a) === "in" || stateOf(a) === "apikey") : undefined)
     ?? accounts[0];
   const scope = `${folder.trim()}|${accountKey(account)}`;
-  const edits = account.provider === "claude" && editsFor === scope;
+  const trusted = !!projects.find((p) => p.path === folder)?.trusted;
+  const edits = !trusted && account.provider === "claude" && editsFor === scope;
   const accountProblem = unusable(account)
     ? `${PROVIDER_NAME[account.provider]} is not ${stateOf(account) === "missing" ? "installed" : "signed in"}. Choose another account or see Accounts.` : "";
   const claudeModels = overviews[accountKey(account)]?.models;
@@ -638,6 +677,21 @@ function Workspace() {
     }
   }
 
+  async function setTrust(path: string, trust: boolean) {
+    try {
+      await invoke("open_project", { path });
+      await invoke("trust_folder", { path, trusted: trust });
+      await refreshProjects();
+    } catch (reason) {
+      setNotice(String(reason));
+    }
+  }
+
+  function answer(ask: Ask, allow: boolean, always: boolean) {
+    setAsks((list) => list.filter((a) => a.id !== ask.id));
+    void invoke("answer_approval", { id: ask.id, allow, always }).catch((reason) => setNotice(String(reason)));
+  }
+
   async function send() {
     if (running) {
       setNotice("Still working. Press Stop to ask something else.");
@@ -681,12 +735,19 @@ function Workspace() {
     };
     const onStep = new Channel<string>();
     onStep.onmessage = (line) => patch(id, (t) => ({ steps: [...(t.steps ?? []), line] }));
+    const onAsk = new Channel<Omit<Ask, "folder" | "provider">>();
+    onAsk.onmessage = (ask) => {
+      setAsks((list) => [...list, { ...ask, folder: turn.project, provider: turn.provider }]);
+      setAnnounce(`${PROVIDER_NAME[turn.provider]} is asking to act.`);
+    };
+    // The saved setting decides, as it does in the app core.
+    const trust = !!projects.find((p) => p.path === where)?.trusted;
     try {
       const session = await invoke<string>("run_task", {
         id, chat: turn.chat, question, provider: turn.provider, account: turn.account, model, effort, project: turn.project,
-        prompt: `${edits ? DIRECT_RULES : EDIT_RULES}\n\nQuestion: ${question}`,
+        prompt: `${trust ? TRUSTED_RULES : edits ? DIRECT_RULES : EDIT_RULES}\n\nQuestion: ${question}`,
         edits,
-        onOutput, onStep,
+        onOutput, onStep, onAsk,
       });
       patch(id, () => ({ session, status: "completed", ended: Date.now() }));
       const count = parse(output).edits.length;
@@ -700,6 +761,7 @@ function Workspace() {
       // The account check says whether this was a sign-in or install problem.
       if (!cancelled) void checkAccount({ provider: turn.provider, name: turn.account, home: null });
     }
+    setAsks((list) => list.filter((a) => a.run !== id));
     // The run used some of the limit.
     loadOverview(turn.provider, turn.account);
     setNotice((now) => (now.startsWith("Still working") ? "" : now));
@@ -1110,6 +1172,7 @@ function Workspace() {
                   <Icon name="down" />Jump to latest
                 </button>
               )}
+              {asks.map((ask) => <AskCard key={ask.id} ask={ask} onAnswer={(allow, always) => answer(ask, allow, always)} />)}
               {starting && folderPick}
               <label className="sr-only" htmlFor="prompt">Your question</label>
               <textarea id="prompt" ref={promptRef} rows={starting ? 2 : 1} value={prompt} placeholder={turns.length ? "Ask another question" : "Ask about your files"}
@@ -1134,11 +1197,17 @@ function Workspace() {
                       </Select>
                     </>
                   )}
-                  {account.provider === "claude" && folder.trim() && (
-                    <Select aria-label="What it may do with your files" value={edits ? "direct" : ""}
-                      onChange={(event) => setEditsFor(event.target.value ? scope : "")}>
+                  {folder.trim() && (
+                    <Select aria-label="What it may do with your files" value={trusted ? "trusted" : edits ? "direct" : ""} disabled={running}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        if (next === "trusted") return void setTrusting(folder);
+                        if (trusted) void setTrust(folder, false);
+                        setEditsFor(next ? scope : "");
+                      }}>
                       <option value="">suggests changes</option>
-                      <option value="direct">changes files itself</option>
+                      {account.provider === "claude" && <option value="direct">changes files itself</option>}
+                      <option value="trusted">uses my setup and asks first</option>
                     </Select>
                   )}
                   {!starting && folderPick}
@@ -1148,7 +1217,8 @@ function Workspace() {
                   : <button key="send" type="submit" className={prompt.trim() ? "btn primary send" : "btn send"}>Send</button>}
               </div>
               <p className="note" role="status">{notice || accountsError || accountProblem
-                || (edits ? "Claude Code will change files here without asking. A checkpoint is saved first. Files your Git ignores are not in it." : "")}</p>
+                || (edits ? "Claude Code will change files here without asking. A checkpoint is saved first. Files your Git ignores are not in it."
+                  : trusted ? "Your setup loads here. A checkpoint is saved first. Turning this off forgets the actions you always allow." : "")}</p>
             </form>
             {starting && (
               <div className="start">
@@ -1169,13 +1239,14 @@ function Workspace() {
                     ))}
                   </div>
                 </div>
-                {!edits && <p className="safe">Nothing in your files changes until you say yes.</p>}
+                {!edits && !trusted && <p className="safe">Nothing in your files changes until you say yes.</p>}
               </div>
             )}
           </>
         )}
       </main>
 
+      {trusting && <TrustFolder name={folderName(trusting)} onTrust={() => void setTrust(trusting, true)} onClose={() => setTrusting("")} />}
       {signing.dialog}
     </div>
   );

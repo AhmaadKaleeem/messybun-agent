@@ -36,3 +36,4 @@
 | D-030 | Full IDE-style workbench with progressive panels and a Settings page; not a full editor | Direction accepted, 2026-12-14; screens not approved |
 | D-033 | Claude Code may change files itself only when the person chooses it, after a checkpoint, with no tool that runs programs and with secret files denied. Codex follows after live testing | In use, tested 2026-12-15, owner to confirm |
 | D-032 | Commands the person approves run only inside Codex's Windows sandbox in elevated mode, after a checkpoint. The unelevated mode is rejected because it does not block the network. Without elevated mode commands are refused, never run unprotected | In use, tested 2026-12-15, owner to confirm |
+| D-034 | A folder stays read-only until the person trusts it. A trusted folder loads their own provider setup and asks before actions. A saved rule covers one folder, one provider and one exact action | Accepted, 2026-12-17 |

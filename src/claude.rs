@@ -5,10 +5,10 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::checkpoints::UNSAVED_SECRETS;
-use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, step};
+use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, step};
 use crate::process::{Spec, error_tail, start};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
@@ -248,7 +248,12 @@ pub async fn inspect(
     if prompt.trim().is_empty() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Prompt is empty"));
     }
-    let mut spec = spec(executable, home, workspace).args(turn_args(options.edits));
+    let args = if options.trusted {
+        TRUSTED_ARGS.iter().map(|arg| (*arg).to_owned()).collect()
+    } else {
+        turn_args(options.edits)
+    };
+    let mut spec = spec(executable, home, workspace).args(args);
     if let Some(model) = &options.model {
         spec = spec.args(["--model", model]);
     }
@@ -263,16 +268,34 @@ pub async fn inspect(
     let output = run.stdout()?;
     run.finish("Claude run", Some(RUN_LIMIT), async {
         // The prompt goes over stdin so it is never parsed as a flag.
-        input.write_all(prompt.as_bytes()).await?;
-        drop(input);
-        read_stream(output, on_update).await
+        if options.trusted {
+            // Stdin stays open for the answers to permission requests.
+            let message = json!({"type":"user","message":{"role":"user","content":prompt}});
+            input.write_all(format!("{message}\n").as_bytes()).await?;
+            input.flush().await?;
+            converse(output, input, options, on_update).await
+        } else {
+            input.write_all(prompt.as_bytes()).await?;
+            drop(input);
+            read_stream(output, on_update).await
+        }
     })
     .await
 }
 
 /// Forwards text deltas and returns the native session ID once the run succeeds.
 pub async fn read_stream(
+    input: impl AsyncBufRead + Unpin,
+    on_update: impl FnMut(Update<'_>),
+) -> io::Result<String> {
+    converse(input, tokio::io::sink(), &TurnOptions::default(), on_update).await
+}
+
+/// `read_stream` that also answers permission requests on `output`.
+pub async fn converse(
     mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    options: &TurnOptions,
     mut on_update: impl FnMut(Update<'_>),
 ) -> io::Result<String> {
     const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024;
@@ -299,6 +322,11 @@ pub async fn read_stream(
             continue;
         };
         match message["type"].as_str() {
+            Some("control_request") => {
+                let reply = permission(options, &message).await;
+                output.write_all(format!("{reply}\n").as_bytes()).await?;
+                output.flush().await?;
+            }
             Some("stream_event") if message["parent_tool_use_id"].is_null() => {
                 if let Some(text) = message["event"]["delta"]["text"].as_str() {
                     on_update(Update::Text(text));
@@ -346,4 +374,44 @@ pub async fn read_stream(
             _ => {}
         }
     }
+}
+
+/// A trusted folder loads the person's own settings, so no `--restricted`, tool list or
+/// MCP limit. Everything those settings do not already allow is asked on stdin.
+const TRUSTED_ARGS: &[&str] = &[
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-mode",
+    "manual",
+    "--permission-prompts",
+    "host",
+    "--permission-prompt-tool",
+    "stdio",
+];
+
+async fn permission(options: &TurnOptions, message: &Value) -> Value {
+    let id = &message["request_id"];
+    let request = &message["request"];
+    if request["subtype"] != "can_use_tool" {
+        return json!({"type":"control_response","response":
+            {"subtype":"error","request_id":id,"error":"Not supported"}});
+    }
+    let input = &request["input"];
+    let tool = request["tool_name"].as_str().unwrap_or("Unknown tool");
+    let action = match input["command"].as_str() {
+        Some(command) => format!("{tool}\n{command}"),
+        None => format!("{tool}\n{input}"),
+    };
+    let response = if ask(options, action, true).await {
+        json!({"behavior":"allow","updatedInput":input})
+    } else {
+        json!({"behavior":"deny","message":"The person did not allow this. Do not try another way."})
+    };
+    json!({"type":"control_response","response":
+        {"subtype":"success","request_id":id,"response":response}})
 }
