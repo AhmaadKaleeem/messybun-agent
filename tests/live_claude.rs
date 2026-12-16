@@ -52,6 +52,7 @@ async fn a_question_its_steps_a_follow_up_after_restart_and_stop() {
         effort: None,
         resume: None,
         edits: false,
+        ..Default::default()
     };
 
     let mut answer = String::new();
@@ -143,4 +144,47 @@ async fn the_account_overview_reports_plan_models_and_limits() {
     println!("{seen:#}");
     assert!(!seen["models"].as_array().unwrap().is_empty());
     assert!(!seen["limits"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a signed-in account and uses quota"]
+async fn every_effort_the_account_offers_is_accepted_and_answered() {
+    let claude_exe = discovery::find(Tool::Claude).unwrap();
+    let seen = claude::overview(&claude_exe, None).await.unwrap();
+    let models = seen["models"].as_array().unwrap();
+    let model = models
+        .iter()
+        .find(|model| !model["efforts"].as_array().unwrap().is_empty())
+        .expect("the account reports no model with effort levels");
+    let id = model["id"].as_str().unwrap();
+    let folder = std::env::temp_dir().join(format!("messybun-effort-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    for effort in model["efforts"].as_array().unwrap() {
+        let effort = effort.as_str().unwrap();
+        let options = TurnOptions {
+            model: Some(id.into()),
+            effort: Some(effort.into()),
+            resume: None,
+            edits: false,
+            ..Default::default()
+        };
+        let mut answer = String::new();
+        claude::inspect(
+            &claude_exe,
+            &folder,
+            None,
+            &options,
+            "Reply with the single word pong.",
+            |update| {
+                if let Update::Text(text) = update {
+                    answer.push_str(text);
+                }
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{id} at {effort}: {error}"));
+        println!("{id} {effort}: {answer:?}");
+        assert!(answer.to_lowercase().contains("pong"), "{id} at {effort}");
+    }
+    let _ = fs::remove_dir_all(folder);
 }
