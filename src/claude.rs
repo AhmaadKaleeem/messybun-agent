@@ -267,6 +267,99 @@ pub fn setup_items(loaded: &Value, plugins: &Value, settings: &[(&str, Value)]) 
     items
 }
 
+/// Plugins from the marketplaces Claude Code already has.
+pub async fn catalog(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
+    let folder = std::env::temp_dir();
+    let spec = spec(executable, home, &folder).args(["plugin", "list", "--available", "--json"]);
+    let mut run = start(&spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(32 * 1024 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude plugin catalog",
+        Some(Duration::from_secs(90)),
+        output.read_to_end(&mut reply),
+    )
+    .await?;
+    let listing = serde_json::from_slice(&reply)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Invalid Claude plugin list"))?;
+    Ok(catalog_items(&listing))
+}
+
+/// Installed first, then the most installed.
+pub fn catalog_items(listing: &Value) -> Vec<Value> {
+    let entries = |key: &str| listing[key].as_array().into_iter().flatten();
+    let mut items: Vec<Value> = entries("installed")
+        .filter_map(|plugin| {
+            let id = plugin["id"].as_str()?;
+            let name = id.split('@').next().unwrap_or(id);
+            Some(json!({"id": id, "name": name, "about": "", "installed": true}))
+        })
+        .collect();
+    let mut available: Vec<&Value> = entries("available").collect();
+    available.sort_by_key(|plugin| std::cmp::Reverse(plugin["installCount"].as_u64()));
+    items.extend(available.into_iter().filter_map(|plugin| {
+        let about: String = plugin["description"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(240)
+            .collect();
+        Some(
+            json!({"id": plugin["pluginId"].as_str()?, "name": plugin["name"].as_str()?,
+            "about": about, "installed": false}),
+        )
+    }));
+    items
+}
+
+pub fn valid_plugin(id: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty()
+            && !text.starts_with('-')
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    id.len() <= 160
+        && id
+            .split_once('@')
+            .is_some_and(|(name, market)| part(name) && part(market))
+}
+
+/// Install one plugin into the person's own Claude Code, for every folder.
+pub async fn install(executable: &Path, home: Option<&Path>, id: &str) -> io::Result<()> {
+    if !valid_plugin(id) {
+        return Err(io::Error::other("That plugin name is not valid."));
+    }
+    let folder = std::env::temp_dir();
+    let spec = spec(executable, home, &folder).args(["plugin", "install", id]);
+    let mut run = start(&spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(64 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude plugin install",
+        Some(Duration::from_secs(180)),
+        output.read_to_end(&mut reply),
+    )
+    .await?;
+    // The list is the proof, whatever the install command printed.
+    let listed = catalog(executable, home).await?;
+    if listed
+        .iter()
+        .any(|item| item["id"] == id && item["installed"] == true)
+    {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&reply);
+    let last = said.lines().rfind(|line| !line.trim().is_empty());
+    Err(io::Error::other(format!(
+        "Claude Code did not install it. {}",
+        last.unwrap_or("Try claude plugin install in a terminal.")
+    )))
+}
+
 /// Sign in to one server. Claude Code asks for a real terminal here, so it gets its own window.
 pub fn mcp_login(
     executable: &Path,
@@ -506,6 +599,7 @@ pub async fn converse(
 ) -> io::Result<String> {
     const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024;
     let mut line = String::new();
+    let (mut tasks, mut wrote) = (Vec::new(), false);
     loop {
         line.clear();
         let bytes = (&mut input)
@@ -534,7 +628,16 @@ pub async fn converse(
                 output.flush().await?;
             }
             Some("stream_event") if message["parent_tool_use_id"].is_null() => {
-                if let Some(text) = message["event"]["delta"]["text"].as_str() {
+                let event = &message["event"];
+                // Each new block of the answer is its own paragraph.
+                if event["type"] == "content_block_start"
+                    && event["content_block"]["type"] == "text"
+                    && wrote
+                {
+                    on_update(Update::Text("\n\n"));
+                }
+                if let Some(text) = event["delta"]["text"].as_str() {
+                    wrote = true;
                     on_update(Update::Text(text));
                 }
             }
@@ -549,6 +652,13 @@ pub async fn converse(
                     }
                     let input = &block["input"];
                     let text = |name: &str| input[name].as_str().unwrap_or_default();
+                    // The task list shows as a plan, so its own calls are not steps.
+                    if matches!(
+                        block["name"].as_str(),
+                        Some("ToolSearch" | "TaskCreate" | "TaskUpdate" | "TaskGet" | "TaskList")
+                    ) {
+                        continue;
+                    }
                     let line = match block["name"].as_str() {
                         Some("Read") => {
                             let file = text("file_path").rsplit(['/', '\\']).next();
@@ -560,11 +670,29 @@ pub async fn converse(
                         }
                         Some("Glob") => step("Looking for", text("pattern")),
                         Some("Grep") => step("Searching for", text("pattern")),
-                        name => step("Using", name.unwrap_or_default()),
+                        Some("Bash" | "PowerShell") => step("Running", text("command")),
+                        Some("Skill") => step("Using the skill", text("skill")),
+                        Some("Agent" | "Task") => step("Starting a helper to", text("description")),
+                        Some("WebSearch") => step("Searching the web for", text("query")),
+                        Some("WebFetch") => step("Reading the page", text("url")),
+                        Some(name) => match name
+                            .strip_prefix("mcp__")
+                            .and_then(|n| n.split_once("__"))
+                        {
+                            Some((server, tool)) => step("Using", &format!("{tool} from {server}")),
+                            None => step("Using", name),
+                        },
+                        None => None,
                     };
                     if let Some(line) = line {
                         on_update(Update::Step(&line));
                     }
+                }
+            }
+            Some("user") if message["parent_tool_use_id"].is_null() => {
+                if track(&mut tasks, &message["tool_use_result"]) {
+                    let plan = tasks.iter().map(|(_, task)| task.clone()).collect();
+                    on_update(Update::Plan(&plan));
                 }
             }
             Some("result") => {
@@ -592,6 +720,9 @@ const TRUSTED_ARGS: &[&str] = &[
     "stream-json",
     "--verbose",
     "--include-partial-messages",
+    // Claude Code's task list is off in this mode unless it is named. It changes nothing.
+    "--allowedTools",
+    "TaskCreate,TaskUpdate",
     "--permission-prompts",
     "host",
     "--permission-prompt-tool",
@@ -613,6 +744,36 @@ pub fn trusted_args(policy: Policy) -> Vec<String> {
         .chain(mode)
         .map(|arg| (*arg).to_owned())
         .collect()
+}
+
+/// Claude Code reports its task list one change at a time. Returns true after a change.
+fn track(tasks: &mut Vec<(String, Value)>, result: &Value) -> bool {
+    if let (Some(id), Some(subject)) = (
+        result["task"]["id"].as_str(),
+        result["task"]["subject"].as_str(),
+    ) {
+        tasks.push((id.to_owned(), json!({"step": subject, "status": "pending"})));
+        return true;
+    }
+    let status = match result["statusChange"]["to"].as_str() {
+        Some("in_progress") => "inProgress",
+        Some("completed") => "completed",
+        Some("pending") => "pending",
+        Some("deleted") => "deleted",
+        _ => return false,
+    };
+    let Some(at) = tasks
+        .iter()
+        .position(|(id, _)| result["taskId"] == id.as_str())
+    else {
+        return false;
+    };
+    if status == "deleted" {
+        tasks.remove(at);
+    } else {
+        tasks[at].1["status"] = status.into();
+    }
+    true
 }
 
 async fn permission(options: &TurnOptions, message: &Value) -> Value {

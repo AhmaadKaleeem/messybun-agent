@@ -159,3 +159,20 @@ fn setup_lists_what_each_provider_reports() {
         ]
     );
 }
+
+#[test]
+fn the_catalog_puts_installed_first_and_refuses_odd_names() {
+    use serde_json::json;
+    let items = claude::catalog_items(&json!({
+        "installed": [{"id": "a@m"}],
+        "available": [
+            {"pluginId": "rare@m", "name": "rare", "installCount": 1},
+            {"pluginId": "liked@m", "name": "liked", "installCount": 9}]
+    }));
+    let ids: Vec<_> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["a@m", "liked@m", "rare@m"]);
+    assert!(claude::valid_plugin("name@market"));
+    for id in ["name", "-x@m", "a@-m", "a b@m", "a@m;rm"] {
+        assert!(!claude::valid_plugin(id), "{id}");
+    }
+}

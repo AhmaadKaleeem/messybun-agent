@@ -50,6 +50,8 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M14 | Approvals asked by a provider, saved rules | Live-qualified | 2026-12-17, `--test live_approvals`: shell commands, Codex file change, Claude MCP call. Card, saved rule and Setup used in the built app with Claude Code |
 | M14 | Three permission levels for a trusted folder | Live-qualified | 2026-12-17, `--test live_approvals`, both providers, asks when needed and never asks. [Spec](modules/M14-provider-approvals.md) |
 | M04, M05 | Setup lists skills, plugins, agents, hooks and servers. Codex folder hooks and agents load | Live-qualified | 2026-12-17, `--test live_approvals` |
+| M04, M05 | Plugin catalog and install | Integration-tested | 2026-12-17, one Claude Code plugin installed from the built app. Codex install not tried |
+| M05 | Live steps and task list | Live-qualified | 2026-12-17, built app. Codex task list not tried |
 | M05 | MCP server list, add and sign in | Integration-tested | List and add used in the built app. Sign in not tried |
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
 | M14 | Codex changes files itself | Not built |  |

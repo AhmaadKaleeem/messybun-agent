@@ -64,7 +64,7 @@ async fn run() -> io::Result<()> {
                     let _ = io::stdout().flush();
                 }
                 codex::Update::Step(line) => eprintln!("{line}"),
-                codex::Update::CommandResult { .. } => {}
+                codex::Update::Plan(_) | codex::Update::CommandResult { .. } => {}
             },
         )
         .await?;

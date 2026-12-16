@@ -199,22 +199,66 @@ async fn runtime_version(provider: String) -> Result<String, String> {
     discovery::version(&executable).await.map_err(text)
 }
 
-/// Shows a provider sign-in page in the person's own browser. No shell reads the address.
-#[tauri::command]
-fn open_sign_in(url: String) -> Result<(), String> {
-    if !codex::sign_in_page(&url) {
-        return Err("That is not a sign in page.".to_owned());
-    }
+fn open_page(url: &str) -> Result<(), String> {
     let system = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("Could not find the Windows browser launcher.")?;
     std::process::Command::new(system.join("System32/rundll32.exe"))
         .current_dir(std::env::temp_dir())
-        .args(["url.dll,FileProtocolHandler", &url])
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn()
         .map(|_| ())
         .map_err(text)
+}
+
+/// The provider's own page to connect Gmail, Drive and other services.
+#[tauri::command]
+fn open_connectors(provider: String) -> Result<(), String> {
+    open_page(match provider.as_str() {
+        "claude" => "https://claude.ai/settings/connectors",
+        _ => "https://chatgpt.com/apps",
+    })
+}
+
+#[tauri::command]
+async fn catalog(app: AppHandle, provider: String, account: String) -> Result<Vec<Value>, String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let listed = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        claude::catalog(&executable, home.as_deref()).await
+    } else {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::catalog(&executable, home.as_deref()).await
+    };
+    listed.map_err(text)
+}
+
+#[tauri::command]
+async fn install_plugin(
+    app: AppHandle,
+    provider: String,
+    account: String,
+    id: String,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let done = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        claude::install(&executable, home.as_deref(), &id).await
+    } else {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::install(&executable, home.as_deref(), &id).await
+    };
+    done.map_err(text)
+}
+
+/// Shows a provider sign-in page in the person's own browser. No shell reads the address.
+#[tauri::command]
+fn open_sign_in(url: String) -> Result<(), String> {
+    if !codex::sign_in_page(&url) {
+        return Err("That is not a sign in page.".to_owned());
+    }
+    open_page(&url)
 }
 
 /// Runs the provider's own sign-in with no window of its own. The app never sees the credentials.
@@ -349,6 +393,7 @@ async fn run_task(
     edits: bool,
     on_output: Channel<String>,
     on_step: Channel<String>,
+    on_plan: Channel<Value>,
     on_ask: Channel<Value>,
     approvals: State<'_, Approvals>,
 ) -> Result<String, String> {
@@ -431,6 +476,9 @@ async fn run_task(
                     .lock()
                     .and_then(|store| store.steps(&id, &steps).map_err(text));
             }
+        }
+        Update::Plan(plan) => {
+            let _ = on_plan.send(plan.clone());
         }
         Update::CommandResult { status, exit_code } => {
             let _ = db.lock().and_then(|store| {
@@ -1207,6 +1255,9 @@ fn main() {
             claude_server_sign_in,
             claude_server_add,
             provider_setup,
+            catalog,
+            install_plugin,
+            open_connectors,
             answer_approval
         ])
         .run(tauri::generate_context!())

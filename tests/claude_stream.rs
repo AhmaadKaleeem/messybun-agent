@@ -10,6 +10,7 @@ async fn run(lines: &[serde_json::Value]) -> (std::io::Result<String>, String) {
         Update::Text(delta) => text.push_str(delta),
         // Steps are marked so the assertions below would catch one leaking in as text.
         Update::Step(line) => text.push_str(&format!("[{line}]")),
+        Update::Plan(_) => {}
         Update::CommandResult { .. } => panic!("restricted Claude emitted a command result"),
     })
     .await;
@@ -131,4 +132,38 @@ async fn refuses_an_oversized_provider_frame() {
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert!(error.to_string().contains("frame limit"));
+}
+
+#[tokio::test]
+async fn the_task_list_becomes_a_plan_and_text_blocks_stay_apart() {
+    let block = json!({"type":"stream_event","parent_tool_use_id":null,
+        "event":{"type":"content_block_start","content_block":{"type":"text"}}});
+    let text = |part: &str| {
+        json!({"type":"stream_event","parent_tool_use_id":null,
+        "event":{"type":"content_block_delta","delta":{"type":"text_delta","text":part}}})
+    };
+    let task = |result: serde_json::Value| {
+        json!({"type":"user","parent_tool_use_id":null,
+        "tool_use_result":result})
+    };
+    let lines = [
+        block.clone(),
+        text("one"),
+        task(json!({"task":{"id":"1","subject":"Read"}})),
+        task(json!({"taskId":"1","statusChange":{"to":"completed"}})),
+        block,
+        text("two"),
+        json!({"type":"result","is_error":false,"session_id":"s"}),
+    ];
+    let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let (mut answer, mut plan) = (String::new(), serde_json::Value::Null);
+    read_stream(input.as_bytes(), |update| match update {
+        Update::Text(part) => answer.push_str(part),
+        Update::Plan(now) => plan = now.clone(),
+        _ => {}
+    })
+    .await
+    .unwrap();
+    assert_eq!(answer, "one\n\ntwo");
+    assert_eq!(plan, json!([{"step":"Read","status":"completed"}]));
 }

@@ -17,6 +17,7 @@ export type Task = {
   ended?: number;
   chat?: string; // tasks with the same chat are one conversation
   steps?: string[]; // files read, searches and commands, in order
+  plan?: { step: string; status: "pending" | "inProgress" | "completed" }[]; // live only
   decisions?: Record<number, Decision>; // by position of the proposed change in the answer
 };
 

@@ -374,6 +374,58 @@ pub fn setup_items(replies: &[Value]) -> Vec<Value> {
     items
 }
 
+/// Plugins from the marketplaces on this computer. The remote catalog is over 100 MB.
+pub async fn catalog(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
+    let folder = std::env::temp_dir();
+    let request = ("plugin/list", json!({"marketplaceKinds": ["local"]}));
+    let replies = query(executable, &folder, home, &[], &[request]).await?;
+    Ok(catalog_items(&replies[0]))
+}
+
+pub fn catalog_items(reply: &Value) -> Vec<Value> {
+    let markets = reply["marketplaces"].as_array().into_iter().flatten();
+    markets
+        .flat_map(|market| market["plugins"].as_array().into_iter().flatten())
+        .filter_map(|plugin| {
+            let name = plugin["name"].as_str()?;
+            let shown = &plugin["interface"];
+            Some(json!({
+                "id": plugin["id"].as_str()?,
+                "name": shown["displayName"].as_str().unwrap_or(name),
+                "about": shown["shortDescription"].as_str().unwrap_or_default(),
+                "installed": plugin["installed"] == true,
+            }))
+        })
+        .collect()
+}
+
+/// Install one plugin from the list above, into the person's own Codex.
+pub async fn install(executable: &Path, home: Option<&Path>, id: &str) -> io::Result<()> {
+    let folder = std::env::temp_dir();
+    let list = ("plugin/list", json!({"marketplaceKinds": ["local"]}));
+    let replies = query(executable, &folder, home, &[], std::slice::from_ref(&list)).await?;
+    let markets = replies[0]["marketplaces"].as_array().into_iter().flatten();
+    let params = markets
+        .flat_map(|market| {
+            let plugins = market["plugins"].as_array().into_iter().flatten();
+            plugins.map(move |plugin| (market, plugin))
+        })
+        .find(|(_, plugin)| plugin["id"] == id)
+        .map(|(market, plugin)| {
+            json!({"marketplacePath": market["path"], "pluginName": plugin["name"]})
+        })
+        .ok_or_else(|| io::Error::other("Codex does not offer that plugin."))?;
+    query(
+        executable,
+        &folder,
+        home,
+        &[],
+        &[("plugin/install", params)],
+    )
+    .await
+    .map(|_| ())
+}
+
 pub async fn inspect(
     executable: &Path,
     workspace: &Path,
@@ -496,6 +548,9 @@ pub enum Update<'a> {
     Text(&'a str),
     /// One plain line about a file read, a search or a command.
     Step(&'a str),
+    /// The provider's own task list, each entry `{"step", "status"}` with status
+    /// "pending", "inProgress" or "completed".
+    Plan(&'a Value),
     CommandResult {
         status: &'a str,
         exit_code: Option<i32>,
@@ -651,7 +706,6 @@ pub async fn run_read_only_turn(
         .ok_or_else(|| io::Error::other("Codex did not provide a turn ID"))?;
     let mut early_events = early_events.into_iter();
     let mut commentary_items = HashSet::new();
-    let mut reported_command = false;
     let mut file_changes = HashMap::new();
     loop {
         let message = match early_events.next() {
@@ -706,6 +760,9 @@ pub async fn run_read_only_turn(
                     on_update(Update::Text(delta));
                 }
             }
+            Some("turn/plan/updated") if params["turnId"] == turn_id => {
+                on_update(Update::Plan(&params["plan"]));
+            }
             Some("item/started") if params["turnId"] == turn_id => {
                 let item = &params["item"];
                 if item["type"] == "fileChange"
@@ -731,9 +788,14 @@ pub async fn run_read_only_turn(
                         }
                         None
                     }
-                    Some("commandExecution") if !reported_command => {
-                        reported_command = true;
-                        Some("Running a command".to_owned())
+                    Some("commandExecution") => {
+                        let command = item["command"].as_str().unwrap_or("a command");
+                        // The shell's own path says nothing, so show what it was asked to run.
+                        let inner = [" -Command ", " -lc "]
+                            .iter()
+                            .find_map(|flag| command.split_once(flag))
+                            .map_or(command, |(_, rest)| rest.trim_matches(['\'', '"']));
+                        step("Running", inner)
                     }
                     Some("webSearch") => step(
                         "Searching the web for",

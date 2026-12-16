@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
+import { Catalog } from "./catalog";
 import { Setup } from "./setup";
 import { diff, DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible, type Edit } from "./edits";
 import {
@@ -135,6 +136,39 @@ function Markdown({ text }: { text: string }) {
     }
   });
   return <>{render(blocks(text))}</>;
+}
+
+const PLAN_STATE = { pending: "waiting", inProgress: "working", completed: "done" };
+
+/** The provider's task list, then what it did. The newest step is the one in progress. */
+function Progress({ running, steps = [], plan = [] }: { running: boolean; steps?: string[]; plan?: Task["plan"] }) {
+  const list = (lines: string[]) => (
+    <ol>
+      {lines.map((line, i) => {
+        const state = running && i === lines.length - 1 ? "working" : "done";
+        return <li key={i} className={state}>{line}<span className="sr-only">, {state}</span></li>;
+      })}
+    </ol>
+  );
+  return (
+    <>
+      {plan.length > 0 && (
+        <ol className="plan" aria-label="Plan">
+          {plan.map((item, i) => (
+            <li key={i} className={running || item.status === "completed" ? PLAN_STATE[item.status] : "waiting"}>
+              {item.step}<span className="sr-only">, {PLAN_STATE[item.status]}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {steps.length > 0 && (running
+        ? <div className="steps">
+            {steps.length > 5 && <details><summary>{steps.length - 5} earlier steps</summary><ol>{steps.slice(0, -5).map((line, i) => <li key={i} className="done">{line}</li>)}</ol></details>}
+            {list(steps.slice(-5))}
+          </div>
+        : <details className="steps"><summary>{steps.length} {steps.length === 1 ? "step" : "steps"}</summary>{list(steps)}</details>)}
+    </>
+  );
 }
 
 /** Elapsed time, so a slow answer never looks frozen. */
@@ -750,6 +784,8 @@ function Workspace() {
     };
     const onStep = new Channel<string>();
     onStep.onmessage = (line) => patch(id, (t) => ({ steps: [...(t.steps ?? []), line] }));
+    const onPlan = new Channel<Task["plan"]>();
+    onPlan.onmessage = (plan) => patch(id, () => ({ plan }));
     const onAsk = new Channel<Omit<Ask, "folder" | "provider">>();
     onAsk.onmessage = (ask) => {
       setAsks((list) => [...list, { ...ask, folder: turn.project, provider: turn.provider }]);
@@ -762,7 +798,7 @@ function Workspace() {
         id, chat: turn.chat, question, provider: turn.provider, account: turn.account, model, effort, project: turn.project,
         prompt: `${trust ? TRUSTED_RULES : edits ? DIRECT_RULES : EDIT_RULES}\n\nQuestion: ${question}`,
         edits,
-        onOutput, onStep, onAsk,
+        onOutput, onStep, onPlan, onAsk,
       });
       patch(id, () => ({ session, status: "completed", ended: Date.now() }));
       const count = parse(output).edits.length;
@@ -1055,6 +1091,7 @@ function Workspace() {
       <nav aria-label="Chats">
         <button type="button" className="item new" onClick={newChat}>New chat<kbd>Ctrl N</kbd></button>
         <button type="button" className="item" onClick={() => void chooseFolder()}>Add folder</button>
+        <Catalog accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }} />
         <label className="search">
           <input ref={searchRef} type="search" aria-label="Search chats (Ctrl+K)" placeholder="Search chats" value={search}
             onChange={(event) => setSearch(event.target.value)} />
@@ -1150,12 +1187,7 @@ function Workspace() {
                             <ul>{turn.steps.filter((line) => CHANGED.test(line)).map((line, i) => <li key={i}>{line}</li>)}</ul>
                           </div>
                         )}
-                        {!!turn.steps?.length && (
-                          <details className="steps">
-                            <summary>{turn.status === "running" ? turn.steps.at(-1) : `${turn.steps.length} ${turn.steps.length === 1 ? "step" : "steps"}`}</summary>
-                            <ol>{turn.steps.map((line, i) => <li key={i}>{line}</li>)}</ol>
-                          </details>
-                        )}
+                        <Progress running={turn.status === "running"} steps={turn.steps} plan={turn.plan} />
                         <div className="answer">
                           {/* The change itself sits under the answer, so the line pointing to it is dropped. */}
                           <Markdown text={answer.text.replace(/^\*Change to .+ is in the review panel\.\*$/gm, "")} />

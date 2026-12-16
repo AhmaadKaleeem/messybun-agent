@@ -378,3 +378,18 @@ dialog.instructions h3 { font-weight: 600; }
 .loaded details { padding-left: 16px; }
 .loaded input { width: 100%; }
 .loaded .servers li { min-height: 40px; }
+.catalog-pick { justify-content: flex-start; }
+.catalog-pick [aria-pressed="true"] { border-color: var(--focus); }
+dialog.instructions input[aria-label="Find a plugin"] { width: 100%; }
+.pair { display: flex; gap: 8px; flex: none; }
+.plan, .steps ol { list-style: none; padding-left: 0; }
+.plan { margin: 0 0 10px; font-size: 14px; }
+.plan li, .steps li { position: relative; padding: 2px 0 2px 24px; }
+.plan li::before, .steps li::before { content: ""; position: absolute; left: 2px; top: .45em; width: 10px; height: 10px; border: 2px solid var(--muted); border-radius: 50%; box-sizing: border-box; }
+.plan li.done, .steps li.done { color: var(--muted); }
+.plan li.done::before, .steps li.done::before { content: "\2713"; border: 0; top: 2px; width: auto; height: auto; }
+.plan li.working::before, .steps li.working::before { border-color: var(--focus); border-right-color: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .plan li.working::before, .steps li.working::before { animation: turn .9s linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+}

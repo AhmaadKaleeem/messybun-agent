@@ -40,6 +40,26 @@ Setup lists what each provider loads. No model turn runs.
 ## Folder hooks and agents in Codex
 Codex skips a folder's `.codex` until it trusts the folder and each hook. A trusted turn passes both as `-c` overrides for that run. The person's `config.toml` does not change. Changed hooks run without a new review.
 
+## Plugin catalog
+The Plugins button lists each provider's own catalog. Install needs a second press.
+
+| Provider | List | Install |
+|---|---|---|
+| Claude Code | `claude plugin list --available --json` | `claude plugin install` |
+| Codex | `plugin/list`, local marketplaces | `plugin/install` |
+
+- The app does not remove plugins. Use the provider for that.
+- The remote Codex catalog is over 100 MB, so the app does not list it.
+- Connectors such as Gmail have no list in the app. A button opens the provider page.
+
+## Live progress
+A run shows its steps as they happen, with the elapsed time and the provider's task list.
+
+- Claude Code: the task list needs `--allowedTools TaskCreate,TaskUpdate` in this mode.
+- Codex: `turn/plan/updated`.
+- A step names the command that runs. Secrets are redacted first.
+- The task list is not saved. Steps are saved.
+
 ## Limits
 - Hooks and the allow rules in the person's own settings run without a prompt in Messy Bun. The trust dialog says this.
 - A command that the person allows can change anything that the person can change. It is not limited to the folder.

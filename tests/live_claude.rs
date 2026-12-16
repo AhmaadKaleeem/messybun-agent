@@ -67,6 +67,7 @@ async fn a_question_its_steps_a_follow_up_after_restart_and_stop() {
             Update::Text(text) => answer.push_str(text),
             Update::Step(line) => steps.push(line.to_owned()),
             Update::CommandResult { .. } => panic!("restricted Claude emitted a command result"),
+            Update::Plan(_) => {}
         },
     )
     .await
