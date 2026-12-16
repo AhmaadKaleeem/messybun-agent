@@ -789,7 +789,7 @@ async fn permission(options: &TurnOptions, message: &Value) -> Value {
         Some(command) => format!("{tool}\n{command}"),
         None => format!("{tool}\n{input}"),
     };
-    let response = if ask(options, action, true).await {
+    let response = if ask(options, action, true, None).await {
         json!({"behavior":"allow","updatedInput":input})
     } else {
         json!({"behavior":"deny","message":"The person did not allow this. Do not try another way."})

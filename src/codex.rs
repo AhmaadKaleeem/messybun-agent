@@ -518,16 +518,45 @@ impl Policy {
     }
 }
 
+/// Starts a step that holds the provider's own words, shown as written.
+pub const NOTE: &str = "» ";
+
+/// What Codex wrote on the way to its answer: progress notes and reasoning summaries.
+fn said(item: &Value) -> Vec<String> {
+    let texts: Vec<&str> = match item["type"].as_str() {
+        Some("agentMessage") if item["phase"] == "commentary" => {
+            item["text"].as_str().into_iter().collect()
+        }
+        Some("reasoning") => {
+            let summary = item["summary"].as_array().into_iter().flatten();
+            summary.filter_map(Value::as_str).collect()
+        }
+        _ => Vec::new(),
+    };
+    texts
+        .into_iter()
+        .map(redact)
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
 /// One action a provider wants to take. A dropped reply means no.
 #[derive(Debug)]
 pub struct Ask {
     pub action: String,
     /// Whether the same text later means the same action, so it may be saved as a rule.
     pub rememberable: bool,
+    /// The provider's own words for why it asks.
+    pub reason: Option<String>,
     pub reply: oneshot::Sender<bool>,
 }
 
-pub(crate) async fn ask(options: &TurnOptions, action: String, rememberable: bool) -> bool {
+pub(crate) async fn ask(
+    options: &TurnOptions,
+    action: String,
+    rememberable: bool,
+    reason: Option<&str>,
+) -> bool {
     if options.trusted && options.policy == Policy::Never {
         return true;
     }
@@ -538,6 +567,7 @@ pub(crate) async fn ask(options: &TurnOptions, action: String, rememberable: boo
     let ask = Ask {
         action,
         rememberable,
+        reason: reason.map(redact).filter(|reason| !reason.is_empty()),
         reply,
     };
     approve.send(ask).is_ok() && answer.await.unwrap_or(false)
@@ -705,6 +735,7 @@ pub async fn run_read_only_turn(
         .filter(|id| !id.is_empty())
         .ok_or_else(|| io::Error::other("Codex did not provide a turn ID"))?;
     let mut early_events = early_events.into_iter();
+    let mut wrote = false;
     let mut commentary_items = HashSet::new();
     let mut file_changes = HashMap::new();
     loop {
@@ -757,6 +788,7 @@ pub async fn run_read_only_turn(
                     continue;
                 }
                 if let Some(delta) = params["delta"].as_str() {
+                    wrote = true;
                     on_update(Update::Text(delta));
                 }
             }
@@ -788,6 +820,13 @@ pub async fn run_read_only_turn(
                         }
                         None
                     }
+                    // Each message of the answer is its own paragraph.
+                    Some("agentMessage") => {
+                        if wrote {
+                            on_update(Update::Text("\n\n"));
+                        }
+                        None
+                    }
                     Some("commandExecution") => {
                         let command = item["command"].as_str().unwrap_or("a command");
                         // The shell's own path says nothing, so show what it was asked to run.
@@ -810,6 +849,9 @@ pub async fn run_read_only_turn(
             }
             Some("item/completed") if params["turnId"] == turn_id => {
                 let item = &params["item"];
+                for text in said(item) {
+                    on_update(Update::Step(&format!("{NOTE}{text}")));
+                }
                 if item["type"] == "commandExecution"
                     && let Some(status) = item["status"].as_str()
                 {
@@ -854,7 +896,8 @@ async fn decide(
             let yes = if command.is_empty() {
                 false
             } else {
-                ask(options, format!("{command}\nin {}", text("cwd")), true).await
+                let action = format!("{command}\nin {}", text("cwd"));
+                ask(options, action, true, params["reason"].as_str()).await
             };
             json!({ "decision": verdict(yes) })
         }
@@ -862,7 +905,8 @@ async fn decide(
             let paths = file_changes.get(text("itemId"));
             let paths = paths.map(String::as_str).unwrap_or("files not named");
             // The request does not carry the new content, so it is never saved as a rule.
-            let yes = ask(options, format!("Change files\n{paths}"), false).await;
+            let action = format!("Change files\n{paths}");
+            let yes = ask(options, action, false, params["reason"].as_str()).await;
             json!({ "decision": verdict(yes) })
         }
         "mcpServer/elicitation/request" => {
@@ -871,7 +915,7 @@ async fn decide(
             if !input.is_null() {
                 action.push_str(&format!("\n{input}"));
             }
-            json!({ "action": verdict(ask(options, action, false).await) })
+            json!({ "action": verdict(ask(options, action, false, None).await) })
         }
         // Grants nothing beyond the sandbox the turn started with.
         "item/permissions/requestApproval" => json!({ "permissions": {} }),

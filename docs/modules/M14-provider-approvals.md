@@ -60,6 +60,13 @@ A run shows its steps as they happen, with the elapsed time and the provider's t
 - A step names the command that runs. Secrets are redacted first.
 - The task list is not saved. Steps are saved.
 
+## Codex's own text
+The app shows what Codex writes, as written. Lines that hold a secret are removed first.
+
+- Progress notes and reasoning summaries appear between the steps.
+- The approval card shows the reason that Codex gives.
+- Not yet run with a real account in the built app.
+
 ## Limits
 - Hooks and the allow rules in the person's own settings run without a prompt in Messy Bun. The trust dialog says this.
 - A command that the person allows can change anything that the person can change. It is not limited to the folder.

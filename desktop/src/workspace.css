@@ -393,3 +393,7 @@ dialog.instructions input[aria-label="Find a plugin"] { width: 100%; }
   .plan li.working::before, .steps li.working::before { animation: turn .9s linear infinite; }
   @keyframes turn { to { transform: rotate(1turn); } }
 }
+.steps li.note-line { padding-left: 0; color: var(--text); font-family: var(--serif); font-size: 15px; }
+.steps li.note-line::before { content: none; }
+.steps li.note-line p { margin: 4px 0; }
+.said { font-family: var(--serif); }

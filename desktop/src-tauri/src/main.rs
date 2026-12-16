@@ -553,7 +553,7 @@ async fn run_task(
                     waiting.insert(question.clone(), (id.clone(), answer));
                     on_ask
                         .send(json!({"id": question, "run": id, "action": ask.action,
-                            "rememberable": ask.rememberable}))
+                            "rememberable": ask.rememberable, "reason": ask.reason}))
                         .is_ok()
                 });
                 let verdict = match answered.await {

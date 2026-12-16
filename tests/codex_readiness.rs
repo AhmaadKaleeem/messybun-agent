@@ -309,3 +309,55 @@ async fn refuses_an_oversized_provider_frame() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert!(error.to_string().contains("frame limit"));
 }
+
+#[tokio::test]
+async fn codex_words_are_shown_as_written_and_messages_stay_apart() {
+    let item = |method: &str, item: Value| json!({"method": method, "params": {"threadId":"t","turnId":"u","item": item}});
+    let delta = |id: &str, text: &str| {
+        json!({"method":"item/agentMessage/delta",
+            "params":{"threadId":"t","turnId":"u","itemId":id,"delta":text}})
+    };
+    let replies = [
+        json!({"id":1,"result":{}}),
+        json!({"id":2,"result":{"account":{"type":"chatgpt"}}}),
+        json!({"id":3,"result":{"thread":{"id":"t"}}}),
+        json!({"id":4,"result":{"turn":{"id":"u"}}}),
+        item(
+            "item/started",
+            json!({"type":"agentMessage","id":"c","phase":"commentary"}),
+        ),
+        delta("c", "I will read."),
+        item(
+            "item/completed",
+            json!({"type":"agentMessage","id":"c","phase":"commentary",
+            "text":"I will read `a.txt`."}),
+        ),
+        item(
+            "item/completed",
+            json!({"type":"reasoning","id":"r","summary":["**Looking**"]}),
+        ),
+        item("item/started", json!({"type":"agentMessage","id":"a"})),
+        delta("a", "one"),
+        item("item/started", json!({"type":"agentMessage","id":"b"})),
+        delta("b", "two"),
+        json!({"method":"turn/completed","params":{"threadId":"t",
+            "turn":{"id":"u","status":"completed"}}}),
+    ];
+    let input: String = replies.iter().map(|reply| format!("{reply}\n")).collect();
+    let (mut answer, mut steps) = (String::new(), Vec::new());
+    run_read_only_turn(
+        input.as_bytes(),
+        &mut Vec::new(),
+        &TurnOptions::default(),
+        "Go",
+        |update| match update {
+            Update::Text(text) => answer.push_str(text),
+            Update::Step(line) => steps.push(line.to_owned()),
+            _ => {}
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer, "one\n\ntwo");
+    assert_eq!(steps, ["» I will read `a.txt`.", "» **Looking**"]);
+}

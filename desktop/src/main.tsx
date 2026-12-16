@@ -138,18 +138,21 @@ function Markdown({ text }: { text: string }) {
   return <>{render(blocks(text))}</>;
 }
 
+const NOTE = "» "; // the same mark the core puts on a provider's own words
 const PLAN_STATE = { pending: "waiting", inProgress: "working", completed: "done" };
 
 /** The provider's task list, then what it did. The newest step is the one in progress. */
 function Progress({ running, steps = [], plan = [] }: { running: boolean; steps?: string[]; plan?: Task["plan"] }) {
-  const list = (lines: string[]) => (
+  const list = (lines: string[], live = running) => (
     <ol>
       {lines.map((line, i) => {
-        const state = running && i === lines.length - 1 ? "working" : "done";
+        if (line.startsWith(NOTE)) return <li key={i} className="note-line"><Markdown text={line.slice(NOTE.length)} /></li>;
+        const state = live && i === lines.length - 1 ? "working" : "done";
         return <li key={i} className={state}>{line}<span className="sr-only">, {state}</span></li>;
       })}
     </ol>
   );
+  const done = steps.filter((line) => !line.startsWith(NOTE)).length;
   return (
     <>
       {plan.length > 0 && (
@@ -163,10 +166,10 @@ function Progress({ running, steps = [], plan = [] }: { running: boolean; steps?
       )}
       {steps.length > 0 && (running
         ? <div className="steps">
-            {steps.length > 5 && <details><summary>{steps.length - 5} earlier steps</summary><ol>{steps.slice(0, -5).map((line, i) => <li key={i} className="done">{line}</li>)}</ol></details>}
+            {steps.length > 5 && <details><summary>{steps.length - 5} earlier steps</summary>{list(steps.slice(0, -5), false)}</details>}
             {list(steps.slice(-5))}
           </div>
-        : <details className="steps"><summary>{steps.length} {steps.length === 1 ? "step" : "steps"}</summary>{list(steps)}</details>)}
+        : <details className="steps"><summary>{done} {done === 1 ? "step" : "steps"}{done < steps.length ? " and notes" : ""}</summary>{list(steps)}</details>)}
     </>
   );
 }
@@ -396,13 +399,14 @@ function RemoveFolder({ name, error, onHide, onDelete, onClose }: { name: string
   );
 }
 
-type Ask = { id: string; run: string; action: string; rememberable: boolean; folder: string; provider: Provider };
+type Ask = { id: string; run: string; action: string; rememberable: boolean; reason: string | null; folder: string; provider: Provider };
 
 /** A question a provider is waiting on. Nothing runs until it is answered. */
 function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (allow: boolean, always: boolean) => void }) {
   return (
     <div className="ask" role="alertdialog" aria-label={`${PROVIDER_NAME[ask.provider]} asks to act`}>
       <p>{PROVIDER_NAME[ask.provider]} asks to do this in {folderName(ask.folder)}</p>
+      {ask.reason && <p className="said">{ask.reason}</p>}
       <pre tabIndex={0}>{ask.action}</pre>
       <div className="actions">
         <button type="button" className="btn" onClick={() => onAnswer(false, false)}>Deny</button>
