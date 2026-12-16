@@ -216,7 +216,7 @@ fn open_page(url: &str) -> Result<(), String> {
 #[tauri::command]
 fn open_connectors(provider: String) -> Result<(), String> {
     open_page(match provider.as_str() {
-        "claude" => "https://claude.ai/settings/connectors",
+        "claude" => "https://claude.ai/customize/connectors",
         _ => "https://chatgpt.com/apps",
     })
 }
@@ -235,19 +235,187 @@ async fn catalog(app: AppHandle, provider: String, account: String) -> Result<Ve
 }
 
 #[tauri::command]
-async fn install_plugin(
+fn connector_sign_in(
+    app: AppHandle,
+    account: String,
+    id: String,
+    server: bool,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, "claude", &account)?;
+    let executable = discovery::find(Tool::Claude).map_err(text)?;
+    claude::connector_login(&executable, home.as_deref(), &id, server).map_err(text)
+}
+
+#[tauri::command]
+async fn connector_enable(
+    app: AppHandle,
+    account: String,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, "codex", &account)?;
+    let executable = discovery::find(Tool::Codex).map_err(text)?;
+    codex::set_connector(&executable, home.as_deref(), &id, enabled)
+        .await
+        .map_err(text)
+}
+
+/// How full the open chat's context is. Claude Code only, for a trusted folder.
+#[tauri::command]
+async fn context_usage(
+    app: AppHandle,
+    db: State<'_, Db>,
+    account: String,
+    path: String,
+    chat: String,
+) -> Result<Option<Value>, String> {
+    let (claude_code, home) = trusted_claude(&app, &db, &account, &path)?;
+    let session = db.lock()?.native_session(&chat, "claude", &account).map_err(text)?;
+    match session {
+        Some(session) => claude::context_usage(&claude_code, home.as_deref(), Path::new(&path), &session)
+            .await
+            .map(Some)
+            .map_err(text),
+        None => Ok(None),
+    }
+}
+
+/// Compacts the open chat's native session. It uses the account's tokens once.
+#[tauri::command]
+async fn compact_chat(
+    app: AppHandle,
+    db: State<'_, Db>,
+    account: String,
+    path: String,
+    chat: String,
+) -> Result<(), String> {
+    let (claude_code, home) = trusted_claude(&app, &db, &account, &path)?;
+    let session = db
+        .lock()?
+        .native_session(&chat, "claude", &account)
+        .map_err(text)?
+        .ok_or("This chat has nothing to compact yet.")?;
+    claude::compact(&claude_code, home.as_deref(), Path::new(&path), &session)
+        .await
+        .map_err(text)
+}
+
+/// Web servers in the public MCP registry that match the words.
+#[tauri::command]
+async fn find_servers(words: String) -> Result<Vec<Value>, String> {
+    messy_bun::registry::search(&words).await.map_err(text)
+}
+
+#[tauri::command]
+async fn server_add(
     app: AppHandle,
     provider: String,
     account: String,
-    id: String,
+    name: String,
+    url: String,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let name = messy_bun::registry::local_name(&name);
+    let done = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        claude::connector_add(&executable, home.as_deref(), &name, &url).await
+    } else {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::connector_add(&executable, home.as_deref(), &name, &url).await
+    };
+    done.map_err(text)
+}
+
+#[tauri::command]
+async fn server_remove(
+    app: AppHandle,
+    provider: String,
+    account: String,
+    name: String,
 ) -> Result<(), String> {
     let (_, home) = profile(&app, &provider, &account)?;
     let done = if provider == "claude" {
         let executable = discovery::find(Tool::Claude).map_err(text)?;
-        claude::install(&executable, home.as_deref(), &id).await
+        claude::connector_remove(&executable, home.as_deref(), &name).await
+    } else {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::connector_remove(&executable, home.as_deref(), &name).await
+    };
+    done.map_err(text)
+}
+
+/// Opens a connector's own page. Only the provider's https pages open.
+#[tauri::command]
+fn open_connector(url: String) -> Result<(), String> {
+    let allowed = ["https://claude.ai/", "https://chatgpt.com/", "https://platform.openai.com/"];
+    if !allowed.iter().any(|start| url.starts_with(start)) || url.contains(char::is_whitespace) {
+        return Err("That is not a provider page.".to_owned());
+    }
+    open_page(&url)
+}
+
+#[tauri::command]
+async fn connectors(
+    app: AppHandle,
+    provider: String,
+    account: String,
+) -> Result<Vec<Value>, String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let listed = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        claude::connectors(&executable, home.as_deref()).await
+    } else {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::connectors(&executable, home.as_deref()).await
+    };
+    listed.map_err(text)
+}
+
+#[tauri::command]
+async fn install_plugin(
+    app: AppHandle,
+    db: State<'_, Db>,
+    provider: String,
+    account: String,
+    id: String,
+    only_in: Option<String>,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let done = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        let folder = match &only_in {
+            Some(path) => {
+                trusted_claude(&app, &db, &account, path)?;
+                Some(PathBuf::from(path))
+            }
+            None => None,
+        };
+        claude::install(&executable, home.as_deref(), &id, folder.as_deref()).await
     } else {
         let executable = discovery::find(Tool::Codex).map_err(text)?;
         codex::install(&executable, home.as_deref(), &id).await
+    };
+    done.map_err(text)
+}
+
+/// Uninstall, or for Claude Code also turn off or on, one installed plugin.
+#[tauri::command]
+async fn plugin_action(
+    app: AppHandle,
+    provider: String,
+    account: String,
+    id: String,
+    action: String,
+) -> Result<(), String> {
+    let (_, home) = profile(&app, &provider, &account)?;
+    let done = if provider == "claude" {
+        let executable = discovery::find(Tool::Claude).map_err(text)?;
+        claude::plugin_action(&executable, home.as_deref(), &id, &action).await
+    } else if action == "uninstall" {
+        let executable = discovery::find(Tool::Codex).map_err(text)?;
+        codex::uninstall(&executable, home.as_deref(), &id).await
+    } else {
+        return Err("Codex has no turn off for plugins. Uninstall it.".to_owned());
     };
     done.map_err(text)
 }
@@ -1205,6 +1373,13 @@ fn main() {
         .setup(|app| {
             let db = Db::open(app.handle());
             app.manage(db);
+            // The installer puts Node.js, with npm and npx, next to the app.
+            if let Ok(resources) = app.path().resource_dir() {
+                let node = resources.join("node");
+                if node.join("node.exe").is_file() {
+                    messy_bun::process::set_node_dir(node);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1257,7 +1432,17 @@ fn main() {
             provider_setup,
             catalog,
             install_plugin,
+            plugin_action,
             open_connectors,
+            connectors,
+            open_connector,
+            find_servers,
+            context_usage,
+            compact_chat,
+            server_add,
+            server_remove,
+            connector_sign_in,
+            connector_enable,
             answer_approval
         ])
         .run(tauri::generate_context!())

@@ -7,4 +7,5 @@ pub mod discovery;
 pub mod edits;
 pub mod git;
 pub mod process;
+pub mod registry;
 pub mod store;

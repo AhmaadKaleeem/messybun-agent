@@ -176,3 +176,59 @@ fn the_catalog_puts_installed_first_and_refuses_odd_names() {
         assert!(!claude::valid_plugin(id), "{id}");
     }
 }
+
+#[test]
+fn connectors_keep_only_account_apps_with_a_plain_state() {
+    use serde_json::json;
+    let claude_side = claude::connector_items(&claude::mcp_states(
+        "claude.ai Gmail: https://x/mcp - \u{2713} Connected\n\
+         claude.ai Fiverr: https://y/mcp - ! Needs authentication\n\
+         rea: cmd.exe /c npx - \u{2713} Connected\n",
+    ));
+    let names: Vec<_> = claude_side
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Gmail", "connector"),
+            ("Fiverr", "connector"),
+            ("rea", "server")
+        ]
+    );
+    assert_eq!(claude_side[1]["state"], "Needs sign in");
+    let codex_side = codex::connector_items(&json!({"data": [
+        {"id": "a", "name": "Drive", "isAccessible": true, "isEnabled": true, "description": "Search and read files in Drive. Use it when the person asks about documents, folders and a very long list of other things."},
+        {"id": "b", "name": "Slack", "isAccessible": false, "installUrl": "https://chatgpt.com/x"}]}));
+    assert_eq!(codex_side[0]["state"], "Connected");
+    assert_eq!(codex_side[0]["about"], "Search and read files in Drive");
+    assert_eq!(codex_side[1]["state"], "Not connected");
+    assert_eq!(codex_side[1]["url"], "https://chatgpt.com/x");
+}
+
+#[test]
+fn a_plugin_cost_is_read_from_the_always_on_line() {
+    let text = "Projected token cost\n  Always-on:   ~1,991 tok   added to every session\n";
+    assert_eq!(claude::always_on_tokens(text), Some(1991));
+    assert_eq!(
+        claude::always_on_tokens("  Always-on:   ~2.5k tok"),
+        Some(2500)
+    );
+    assert_eq!(claude::always_on_tokens("no cost line"), None);
+}
+
+#[test]
+fn registry_results_keep_plain_web_servers_only() {
+    use serde_json::json;
+    let listing = json!({"servers": [
+        {"server": {"name": "io.x/mail", "title": "Mail", "description": "Read mail. More text.",
+            "remotes": [{"type": "streamable-http", "url": "https://mail.example/mcp"}]}},
+        {"server": {"name": "io.x/mail", "remotes": [{"type": "streamable-http", "url": "https://mail.example/mcp"}]}},
+        {"server": {"name": "io.x/tenant", "remotes": [{"type": "streamable-http", "url": "https://{tenant}.example/mcp"}]}},
+        {"server": {"name": "io.x/local", "packages": [{}]}}]});
+    let found = messy_bun::registry::results(&listing);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["about"], "Read mail");
+    assert_eq!(messy_bun::registry::local_name("io.x/Mail Box"), "Mail-Box");
+}

@@ -13,7 +13,7 @@ use tokio::io::{
 };
 use tokio::process::{ChildStdin, ChildStdout};
 
-use crate::process::{Spec, Supervised, redact, start};
+use crate::process::{Spec, Supervised, redact, run_text, start};
 
 /// Long work is normal; the person stops it sooner with Stop.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -374,6 +374,113 @@ pub fn setup_items(replies: &[Value]) -> Vec<Value> {
     items
 }
 
+/// The apps (connectors such as Gmail) that Codex offers this account, with their state.
+pub async fn connectors(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
+    let folder = std::env::temp_dir();
+    let mut items = Vec::new();
+    let mut cursor = Value::Null;
+    for _ in 0..5 {
+        let params = json!({"limit": 100, "cursor": cursor});
+        let replies = query(executable, &folder, home, &[], &[("app/list", params)]).await?;
+        let page = connector_items(&replies[0]);
+        // The directory has thousands of apps and lists the connected ones first.
+        let any_connected = page.iter().any(|app| app["state"] != "Not connected");
+        items.extend(page);
+        cursor = replies[0]["nextCursor"].clone();
+        if cursor.is_null() || !any_connected {
+            break;
+        }
+    }
+    let mut seen = 0;
+    items.retain(|app| {
+        seen += usize::from(app["state"] == "Not connected");
+        app["state"] != "Not connected" || seen <= 30
+    });
+    let servers = query(
+        executable,
+        &folder,
+        home,
+        &[],
+        &[("mcpServerStatus/list", json!({}))],
+    )
+    .await?;
+    for server in servers[0]["data"].as_array().into_iter().flatten() {
+        if let Some(name) = server["name"].as_str() {
+            let state = if server["authStatus"] == "notLoggedIn" {
+                "Needs sign in"
+            } else {
+                "Connected"
+            };
+            items.push(json!({"id": name, "name": name, "about": "", "state": state, "url": "", "kind": "server"}));
+        }
+    }
+    Ok(items)
+}
+
+pub fn connector_items(reply: &Value) -> Vec<Value> {
+    reply["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|app| {
+            let state = match (app["isAccessible"] == true, app["isEnabled"] != false) {
+                (true, true) => "Connected",
+                (true, false) => "Turned off",
+                (false, _) => "Not connected",
+            };
+            Some(json!({
+                "id": app["id"].as_str()?,
+                "name": app["name"].as_str()?,
+                "about": short(app["description"].as_str().unwrap_or_default(), 50),
+                "state": state,
+                "url": app["installUrl"].as_str().unwrap_or_default(),
+                "kind": "connector",
+            }))
+        })
+        .collect()
+}
+
+/// Turns one app on or off in the person's Codex `config.toml`. The app stays connected.
+pub async fn set_connector(
+    executable: &Path,
+    home: Option<&Path>,
+    id: &str,
+    enabled: bool,
+) -> io::Result<()> {
+    let plain = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !plain {
+        return Err(io::Error::other("That app name is not valid."));
+    }
+    let params = json!({"keyPath": format!("apps.{id}.enabled"), "value": enabled, "mergeStrategy": "upsert"});
+    let folder = std::env::temp_dir();
+    query(
+        executable,
+        &folder,
+        home,
+        &[],
+        &[("config/value/write", params)],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// One short line: the first sentence, cut at `max` characters.
+pub fn short(text: &str, max: usize) -> String {
+    let first = text
+        .split(". ")
+        .next()
+        .unwrap_or(text)
+        .trim()
+        .trim_end_matches('.');
+    match first.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}...", first[..cut].trim_end()),
+        None => first.to_owned(),
+    }
+}
+
 /// Plugins from the marketplaces on this computer. The remote catalog is over 100 MB.
 pub async fn catalog(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
     let folder = std::env::temp_dir();
@@ -392,7 +499,7 @@ pub fn catalog_items(reply: &Value) -> Vec<Value> {
             Some(json!({
                 "id": plugin["id"].as_str()?,
                 "name": shown["displayName"].as_str().unwrap_or(name),
-                "about": shown["shortDescription"].as_str().unwrap_or_default(),
+                "about": short(shown["shortDescription"].as_str().unwrap_or_default(), 60),
                 "installed": plugin["installed"] == true,
             }))
         })
@@ -421,6 +528,63 @@ pub async fn install(executable: &Path, home: Option<&Path>, id: &str) -> io::Re
         home,
         &[],
         &[("plugin/install", params)],
+    )
+    .await
+    .map(|_| ())
+}
+
+fn mcp_command(executable: &Path, home: Option<&Path>, args: &[&str]) -> Spec {
+    let spec = Spec::new(executable, std::env::temp_dir())
+        .args(["mcp"])
+        .args(args.iter().copied());
+    match home {
+        Some(home) => spec.env("CODEX_HOME", home),
+        None => spec,
+    }
+}
+
+/// Adds a web server to the person's own Codex.
+pub async fn connector_add(
+    executable: &Path,
+    home: Option<&Path>,
+    name: &str,
+    url: &str,
+) -> io::Result<()> {
+    if !crate::claude::valid_server(name, url) {
+        return Err(io::Error::other(
+            "That server name or address is not valid.",
+        ));
+    }
+    let spec = mcp_command(executable, home, &["add", name, "--url", url]);
+    run_text(&spec, "Codex MCP add", Duration::from_secs(30))
+        .await
+        .map(|_| ())
+}
+
+pub async fn connector_remove(
+    executable: &Path,
+    home: Option<&Path>,
+    name: &str,
+) -> io::Result<()> {
+    if !crate::claude::valid_server(name, "https://x") {
+        return Err(io::Error::other("That server name is not valid."));
+    }
+    let spec = mcp_command(executable, home, &["remove", name]);
+    run_text(&spec, "Codex MCP remove", Duration::from_secs(30))
+        .await
+        .map(|_| ())
+}
+
+/// Removes one installed plugin from the person's own Codex.
+pub async fn uninstall(executable: &Path, home: Option<&Path>, id: &str) -> io::Result<()> {
+    let folder = std::env::temp_dir();
+    let params = json!({"pluginId": id});
+    query(
+        executable,
+        &folder,
+        home,
+        &[],
+        &[("plugin/uninstall", params)],
     )
     .await
     .map(|_| ())

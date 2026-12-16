@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::checkpoints::UNSAVED_SECRETS;
-use crate::codex::{Policy, RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, step};
-use crate::process::{Spec, error_tail, start};
+use crate::codex::{NOTE, Policy, RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, short, step};
+use crate::process::{Spec, error_tail, redact, run_text, start};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
 /// and confines file tools to the working directory.
@@ -161,6 +161,126 @@ pub async fn mcp_servers(
     Ok(mcp_states(&String::from_utf8_lossy(&reply)))
 }
 
+/// The claude.ai connectors (Gmail, Drive and others) that this account has, with their state.
+/// Servers that the person added themselves come with them, marked as servers.
+pub async fn connectors(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
+    let listed = mcp_servers(executable, home, &std::env::temp_dir()).await?;
+    Ok(connector_items(&listed))
+}
+
+pub fn connector_items(listed: &[Value]) -> Vec<Value> {
+    listed
+        .iter()
+        .filter_map(|server| {
+            let full = server["name"].as_str()?;
+            let state = match server["state"].as_str()? {
+                "Connected" => "Connected",
+                "Needs authentication" => "Needs sign in",
+                _ => "Not working",
+            };
+            Some(match full.strip_prefix("claude.ai ") {
+                Some(name) => json!({"id": name, "name": name, "about": "", "state": state, "url": "", "kind": "connector"}),
+                None => json!({"id": full, "name": full, "about": "", "state": state, "url": "", "kind": "server"}),
+            })
+        })
+        .collect()
+}
+
+/// How full the context of one native session is, as Claude Code counts it. No model turn
+/// runs. It loads the folder's setup, so ask only for a trusted folder.
+pub async fn context_usage(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+    session: &str,
+) -> io::Result<Value> {
+    if !safe_id(session) {
+        return Err(io::Error::other("That session name is not valid."));
+    }
+    let start_spec = spec(executable, home, folder).args([
+        "-p",
+        "--resume",
+        session,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]);
+    let mut run = start(&start_spec)?;
+    let mut input = run.stdin()?;
+    let mut lines = run.stdout()?.take(8 * 1024 * 1024).lines();
+    let reply = run
+        .finish(
+            "Claude context query",
+            Some(Duration::from_secs(60)),
+            async {
+                let request = json!({"type":"control_request","request_id":"context",
+                "request":{"subtype":"get_context_usage"}});
+                input.write_all(format!("{request}\n").as_bytes()).await?;
+                while let Some(line) = lines.next_line().await? {
+                    let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if message["type"] == "control_response" {
+                        drop(input);
+                        return Ok(message["response"]["response"].take());
+                    }
+                }
+                Err(io::Error::other("Claude Code did not report its context"))
+            },
+        )
+        .await?;
+    Ok(context_summary(&reply))
+}
+
+pub fn context_summary(reply: &Value) -> Value {
+    let categories: Vec<Value> = reply["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["isDeferred"] != true && c["tokens"].as_u64().unwrap_or(0) > 0)
+        .map(|c| json!({"name": c["name"], "tokens": c["tokens"], "kind": c["kind"]}))
+        .collect();
+    json!({"used": reply["totalTokens"], "max": reply["maxTokens"],
+        "percent": reply["percentage"], "categories": categories})
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Asks Claude Code to compact one native session, as `/compact` does in its own terminal.
+/// It summarizes older messages, so it uses the account's tokens once.
+pub async fn compact(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+    session: &str,
+) -> io::Result<()> {
+    if !safe_id(session) {
+        return Err(io::Error::other("That session name is not valid."));
+    }
+    let spec = spec(executable, home, folder).args([
+        "-p",
+        "--resume",
+        session,
+        "--output-format",
+        "json",
+        "/compact",
+    ]);
+    let said = run_text(&spec, "Claude compact", Duration::from_secs(300)).await?;
+    let result: Value = serde_json::from_str(said.trim()).unwrap_or_default();
+    if result["is_error"] == true {
+        return Err(io::Error::other(
+            result["result"]
+                .as_str()
+                .unwrap_or("Claude Code could not compact."),
+        ));
+    }
+    Ok(())
+}
+
 /// The skills, commands, agents, plugins and hooks Claude Code loads in a folder. No model
 /// turn runs. It loads the folder's setup, so ask only for a trusted folder.
 pub async fn setup(
@@ -283,7 +403,57 @@ pub async fn catalog(executable: &Path, home: Option<&Path>) -> io::Result<Vec<V
     .await?;
     let listing = serde_json::from_slice(&reply)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Invalid Claude plugin list"))?;
-    Ok(catalog_items(&listing))
+    let mut items = catalog_items(&listing);
+    // What each installed plugin adds to every session. The provider works it out.
+    let mut costs = tokio::task::JoinSet::new();
+    for (index, item) in items.iter().enumerate() {
+        if item["installed"] == true
+            && let Some(name) = item["id"].as_str().filter(|id| valid_plugin(id))
+        {
+            let (executable, home, name) = (
+                executable.to_owned(),
+                home.map(Path::to_path_buf),
+                name.to_owned(),
+            );
+            costs.spawn(async move {
+                (
+                    index,
+                    plugin_cost(&executable, home.as_deref(), &name).await,
+                )
+            });
+        }
+    }
+    while let Some(Ok((index, cost))) = costs.join_next().await {
+        if let Some(tokens) = cost {
+            items[index]["tokens"] = json!(tokens);
+        }
+    }
+    Ok(items)
+}
+
+/// The tokens a plugin adds to every session, as `claude plugin details` projects them.
+async fn plugin_cost(executable: &Path, home: Option<&Path>, id: &str) -> Option<u64> {
+    let spec = spec(executable, home, &std::env::temp_dir()).args(["plugin", "details", id]);
+    let reply = run_text(&spec, "Claude plugin cost", Duration::from_secs(20))
+        .await
+        .ok()?;
+    always_on_tokens(&reply)
+}
+
+pub fn always_on_tokens(details: &str) -> Option<u64> {
+    let line = details
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Always-on:"))?;
+    let number: String = line
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.' || *c == 'k')
+        .filter(|c| *c != ',')
+        .collect();
+    match number.strip_suffix('k') {
+        Some(thousands) => thousands.parse::<f64>().ok().map(|n| (n * 1000.0) as u64),
+        None => number.parse().ok(),
+    }
 }
 
 /// Installed first, then the most installed.
@@ -293,18 +463,16 @@ pub fn catalog_items(listing: &Value) -> Vec<Value> {
         .filter_map(|plugin| {
             let id = plugin["id"].as_str()?;
             let name = id.split('@').next().unwrap_or(id);
-            Some(json!({"id": id, "name": name, "about": "", "installed": true}))
+            Some(
+                json!({"id": id, "name": name, "about": "", "installed": true,
+                "enabled": plugin["enabled"] != false, "scope": plugin["scope"]}),
+            )
         })
         .collect();
     let mut available: Vec<&Value> = entries("available").collect();
     available.sort_by_key(|plugin| std::cmp::Reverse(plugin["installCount"].as_u64()));
     items.extend(available.into_iter().filter_map(|plugin| {
-        let about: String = plugin["description"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(240)
-            .collect();
+        let about = short(plugin["description"].as_str().unwrap_or_default(), 60);
         Some(
             json!({"id": plugin["pluginId"].as_str()?, "name": plugin["name"].as_str()?,
             "about": about, "installed": false}),
@@ -327,37 +495,114 @@ pub fn valid_plugin(id: &str) -> bool {
             .is_some_and(|(name, market)| part(name) && part(market))
 }
 
-/// Install one plugin into the person's own Claude Code, for every folder.
-pub async fn install(executable: &Path, home: Option<&Path>, id: &str) -> io::Result<()> {
+/// Install one plugin into the person's own Claude Code, for every folder or for one folder.
+pub async fn install(
+    executable: &Path,
+    home: Option<&Path>,
+    id: &str,
+    only_in: Option<&Path>,
+) -> io::Result<()> {
     if !valid_plugin(id) {
         return Err(io::Error::other("That plugin name is not valid."));
     }
-    let folder = std::env::temp_dir();
-    let spec = spec(executable, home, &folder).args(["plugin", "install", id]);
-    let mut run = start(&spec)?;
-    drop(run.stdin()?);
-    let mut output = run.stdout()?.take(64 * 1024);
-    let mut reply = Vec::new();
-    run.finish(
-        "Claude plugin install",
-        Some(Duration::from_secs(180)),
-        output.read_to_end(&mut reply),
-    )
-    .await?;
-    // The list is the proof, whatever the install command printed.
-    let listed = catalog(executable, home).await?;
-    if listed
-        .iter()
-        .any(|item| item["id"] == id && item["installed"] == true)
-    {
+    let folder = only_in.map_or_else(std::env::temp_dir, Path::to_path_buf);
+    let scope = if only_in.is_some() { "local" } else { "user" };
+    let spec = spec(executable, home, &folder).args(["plugin", "install", "--scope", scope, id]);
+    let said = run_text(&spec, "Claude plugin install", Duration::from_secs(180)).await?;
+    // The list is the proof, whatever the install command printed. A folder install shows
+    // only in that folder's own list.
+    let lower = said.to_lowercase();
+    let done = if only_in.is_some() {
+        lower.contains("success") || lower.contains("installed")
+    } else {
+        catalog(executable, home)
+            .await?
+            .iter()
+            .any(|item| item["id"] == id && item["installed"] == true)
+    };
+    if done {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&reply);
     let last = said.lines().rfind(|line| !line.trim().is_empty());
     Err(io::Error::other(format!(
         "Claude Code did not install it. {}",
         last.unwrap_or("Try claude plugin install in a terminal.")
     )))
+}
+
+/// Adds a web server to the person's own Claude Code, for every folder.
+pub async fn connector_add(
+    executable: &Path,
+    home: Option<&Path>,
+    name: &str,
+    url: &str,
+) -> io::Result<()> {
+    if !valid_server(name, url) {
+        return Err(io::Error::other(
+            "That server name or address is not valid.",
+        ));
+    }
+    let spec = spec(executable, home, &std::env::temp_dir()).args([
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--transport",
+        "http",
+        name,
+        url,
+    ]);
+    run_text(&spec, "Claude MCP add", Duration::from_secs(30))
+        .await
+        .map(|_| ())
+}
+
+/// Removes a server that the person added for every folder. Connectors from claude.ai are
+/// removed on claude.ai.
+pub async fn connector_remove(
+    executable: &Path,
+    home: Option<&Path>,
+    name: &str,
+) -> io::Result<()> {
+    if !valid_server(name, "https://x") {
+        return Err(io::Error::other("That server name is not valid."));
+    }
+    let spec = spec(executable, home, &std::env::temp_dir())
+        .args(["mcp", "remove", "--scope", "user", name]);
+    run_text(&spec, "Claude MCP remove", Duration::from_secs(30))
+        .await
+        .map(|_| ())
+}
+
+/// Removes, turns off or turns on one installed plugin. A turned off plugin adds nothing
+/// to the context and keeps its settings.
+pub async fn plugin_action(
+    executable: &Path,
+    home: Option<&Path>,
+    id: &str,
+    action: &str,
+) -> io::Result<()> {
+    if !valid_plugin(id) || !["uninstall", "disable", "enable"].contains(&action) {
+        return Err(io::Error::other("That plugin action is not valid."));
+    }
+    let spec = spec(executable, home, &std::env::temp_dir()).args(["plugin", action, id]);
+    let mut run = start(&spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(64 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude plugin change",
+        Some(Duration::from_secs(60)),
+        output.read_to_end(&mut reply),
+    )
+    .await?;
+    let said = String::from_utf8_lossy(&reply).to_lowercase();
+    if said.contains("error") || said.contains("not found") || said.contains("fail") {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&reply).trim().to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Sign in to one server. Claude Code asks for a real terminal here, so it gets its own window.
@@ -379,6 +624,21 @@ pub fn mcp_login(
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0010); // CREATE_NEW_CONSOLE
     command.spawn().map(|_| ())
+}
+
+/// Sign in to one claude.ai connector of this account, in its own window.
+pub fn connector_login(
+    executable: &Path,
+    home: Option<&Path>,
+    id: &str,
+    server: bool,
+) -> io::Result<()> {
+    let name = if server {
+        id.to_owned()
+    } else {
+        format!("claude.ai {id}")
+    };
+    mcp_login(executable, home, &std::env::temp_dir(), &name)
 }
 
 /// Add a web server for this folder only. Programs that run on this computer are
@@ -647,6 +907,14 @@ pub async fn converse(
                     .into_iter()
                     .flatten()
                 {
+                    // Claude's own reasoning summary, shown as written between the steps.
+                    if block["type"] == "thinking" {
+                        let thought = redact(block["thinking"].as_str().unwrap_or_default());
+                        if !thought.trim().is_empty() {
+                            on_update(Update::Step(&format!("{NOTE}{}", thought.trim())));
+                        }
+                        continue;
+                    }
                     if block["type"] != "tool_use" {
                         continue;
                     }
@@ -789,7 +1057,15 @@ async fn permission(options: &TurnOptions, message: &Value) -> Value {
         Some(command) => format!("{tool}\n{command}"),
         None => format!("{tool}\n{input}"),
     };
-    let response = if ask(options, action, true, None).await {
+    // Claude Code's own words for why it asks.
+    let reason = ["description", "decision_reason", "title"]
+        .iter()
+        .find_map(|name| {
+            request[*name]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+        });
+    let response = if ask(options, action, true, reason).await {
         json!({"behavior":"allow","updatedInput":input})
     } else {
         json!({"behavior":"deny","message":"The person did not allow this. Do not try another way."})

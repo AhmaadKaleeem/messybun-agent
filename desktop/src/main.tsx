@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
 import { Catalog } from "./catalog";
+import { ContextMeter } from "./context";
 import { Setup } from "./setup";
 import { diff, DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible, type Edit } from "./edits";
 import {
@@ -1095,7 +1096,9 @@ function Workspace() {
       <nav aria-label="Chats">
         <button type="button" className="item new" onClick={newChat}>New chat<kbd>Ctrl N</kbd></button>
         <button type="button" className="item" onClick={() => void chooseFolder()}>Add folder</button>
-        <Catalog accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }} />
+        <Catalog accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }}
+          all={accounts.map((a) => ({ provider: a.provider, name: a.name, label: nameOf(a.provider, a.name) }))}
+          folder={folder && trusted ? folder : undefined} />
         <label className="search">
           <input ref={searchRef} type="search" aria-label="Search chats (Ctrl+K)" placeholder="Search chats" value={search}
             onChange={(event) => setSearch(event.target.value)} />
@@ -1269,6 +1272,7 @@ function Workspace() {
                     </Select>
                   )}
                   {!starting && folderPick}
+                  {!starting && chat && trusted && account.provider === "claude" && <ContextMeter account={account.name} folder={folder} chat={chat} busy={running} />}
                 </div>
                 {running
                   ? <button key="stop" type="button" className="btn send" aria-disabled={stopping === latest.id} onClick={stop}><Icon name="stop" />{stopping === latest.id ? "Stopping…" : "Stop"}</button>

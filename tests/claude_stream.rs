@@ -55,6 +55,18 @@ async fn tool_use_becomes_a_plain_step_without_credentials() {
     assert_eq!(text, "[Reading order.js][Searching for orderForm]");
 }
 
+#[tokio::test]
+async fn a_reasoning_summary_shows_as_a_note_with_secrets_removed() {
+    let (_, text) = run(&[
+        json!({"type":"assistant","parent_tool_use_id":null,
+            "message":{"content":[{"type":"thinking","thinking":"Check the form first.\napi_key=abc"}]}}),
+        json!({"type":"result","is_error":false,"session_id":"s"}),
+    ])
+    .await;
+    assert!(text.contains("Check the form first."), "{text}");
+    assert!(!text.contains("abc"), "{text}");
+}
+
 fn replies(lines: &[serde_json::Value]) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }

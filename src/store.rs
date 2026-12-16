@@ -688,6 +688,21 @@ impl Store {
             .map(|(frontier, _, id)| (frontier, id)))
     }
 
+    /// The native session that the next turn of this chat would resume, if there is one.
+    pub fn native_session(
+        &self,
+        chat: &str,
+        provider: &str,
+        account: &str,
+    ) -> io::Result<Option<String>> {
+        for may_write in [true, false] {
+            if let Some((_, id)) = self.session_anchor(chat, provider, account, may_write)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn continuation(&self, run: &NewRun<'_>) -> io::Result<Continuation> {
         let first: Option<(String, String)> = self
             .0

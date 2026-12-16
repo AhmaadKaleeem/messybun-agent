@@ -41,16 +41,35 @@ Setup lists what each provider loads. No model turn runs.
 Codex skips a folder's `.codex` until it trusts the folder and each hook. A trusted turn passes both as `-c` overrides for that run. The person's `config.toml` does not change. Changed hooks run without a new review.
 
 ## Plugin catalog
-The Plugins button lists each provider's own catalog. Install needs a second press.
+The Plugins button lists each provider's own catalog, per account. Descriptions are one short line.
 
-| Provider | List | Install |
-|---|---|---|
-| Claude Code | `claude plugin list --available --json` | `claude plugin install` |
-| Codex | `plugin/list`, local marketplaces | `plugin/install` |
+| Provider | List | Install | Remove |
+|---|---|---|---|
+| Claude Code | `claude plugin list --available --json` | `claude plugin install --scope user` (All folders) or `--scope local` (This folder) | `claude plugin uninstall`, or `disable` and `enable` |
+| Codex | `plugin/list`, local marketplaces | `plugin/install`, for every folder | `plugin/uninstall` |
 
-- The app does not remove plugins. Use the provider for that.
+- Install asks first. Claude Code asks All folders or This folder. The folder choice needs a trusted folder. Codex plugins are global, so Codex asks nothing more.
+- Turn off keeps a plugin installed and removes what it adds to the context. Codex has no turn off.
+- An installed Claude Code plugin shows what it adds to every chat. The number is the "Always-on" line of `claude plugin details`.
 - The remote Codex catalog is over 100 MB, so the app does not list it.
-- Connectors such as Gmail have no list in the app. A button opens the provider page.
+
+## Connectors and servers
+The Connectors tab lists each account's connectors and servers with their state. Each account has its own. Use the account chips to pick one.
+
+- Claude Code: the `claude.ai` entries of `claude mcp list` are connectors. Other entries are servers. Sign in runs `claude mcp login` in its own window. Unlink opens claude.ai/customize/connectors, because Claude Code keeps no connector credentials here and has no unlink command.
+- Codex: `app/list` lists the connected apps first and at most 30 others. Turn off and Turn on write `apps.<id>.enabled` in `config.toml` with `config/value/write`. This takes about 30 seconds. Connect opens the app's install page. `mcpServerStatus/list` gives the servers.
+- Add a server searches the public MCP registry (registry.modelcontextprotocol.io) with `curl.exe`. It lists servers that run on the web, with no placeholder in the address. Anyone can publish there, so Add asks first. Add runs `claude mcp add --scope user --transport http` or `codex mcp add --url`. Remove runs the matching `mcp remove`.
+- Antigravity has no agent command line to run, so it has no list yet.
+
+## Context meter
+A trusted Claude Code chat shows its context use, from the `get_context_usage` request of Claude Code. A list shows each part: system prompt, tools, skills, messages and the rest. Compact runs `claude -p --resume <session> /compact`, as `/compact` does in a terminal. It uses the account's tokens once. The meter has no Codex version yet.
+
+## Node.js
+The installer ships Node.js (with npm and npx) in the `node` folder next to the app, and shows a notice. It does not change the Node.js on the computer. A provider process finds this copy only after the person's own PATH, so the person's Node comes first.
+
+- `desktop/scripts/fetch-node.ps1` downloads the pinned official zip and checks its SHA-256 against `SHASUMS256.txt`. Run it before a build. The folder `desktop/src-tauri/resources` is not committed.
+- Build the installer with `cargo install tauri-cli --version "^2"` once, then `cargo tauri build` in `desktop`. It makes an NSIS installer. `installer-hooks.nsh` shows the notice.
+- A plain `cargo build` has no installer. Copy `resources/node` next to the program to test it.
 
 ## Live progress
 A run shows its steps as they happen, with the elapsed time and the provider's task list.
@@ -63,8 +82,8 @@ A run shows its steps as they happen, with the elapsed time and the provider's t
 ## Codex's own text
 The app shows what Codex writes, as written. Lines that hold a secret are removed first.
 
-- Progress notes and reasoning summaries appear between the steps.
-- The approval card shows the reason that Codex gives.
+- Progress notes and reasoning summaries appear between the steps. Claude Code: its `thinking` blocks.
+- The approval card shows the reason that the provider gives. Claude Code: `description`, `decision_reason` or `title` of the request.
 - Not yet run with a real account in the built app.
 
 ## Limits
