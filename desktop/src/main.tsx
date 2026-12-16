@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
+import { Setup } from "./setup";
 import { diff, DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible, type Edit } from "./edits";
 import {
   accountLabel, chatOf, load, PROVIDER_NAME, STATUS_TEXT, trouble,
@@ -1016,6 +1017,8 @@ function Workspace() {
           <History folder={folder} name={folderName(folder)} />
           <Commits folder={folder} name={folderName(folder)} />
           <Commands key={folder} folder={folder} name={folderName(folder)} />
+          {trusted && <Setup key={`setup ${folder}`} folder={folder} name={folderName(folder)}
+            account={account.provider === "claude" ? account.name : "default"} />}
         </>
       )}
     </span>

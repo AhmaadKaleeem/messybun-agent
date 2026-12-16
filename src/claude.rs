@@ -140,6 +140,40 @@ pub async fn overview(executable: &Path, home: Option<&Path>) -> io::Result<Valu
     .await
 }
 
+/// The MCP servers Claude Code knows for a folder, with the state it reports for each.
+/// It starts approved servers to check them, so ask only for a trusted folder.
+pub async fn mcp_servers(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+) -> io::Result<Vec<Value>> {
+    let spec = spec(executable, home, folder).args(["mcp", "list"]);
+    let mut run = start(&spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(256 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude MCP check",
+        Some(Duration::from_secs(90)),
+        output.read_to_end(&mut reply),
+    )
+    .await?;
+    Ok(mcp_states(&String::from_utf8_lossy(&reply)))
+}
+
+/// Reads `name: target - state` lines. The target can hold keys, so it is dropped.
+pub fn mcp_states(listing: &str) -> Vec<Value> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (server, state) = line.rsplit_once(" - ")?;
+            let (name, _) = server.split_once(": ")?;
+            let state = state.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+            Some(json!({"name": name.trim(), "state": state.trim()}))
+        })
+        .collect()
+}
+
 /// `claude auth login` as Anthropic publishes it. Claude Code opens the page itself and keeps
 /// the credentials; what it prints is not read. It runs outside a job object so that a browser
 /// it has to start stays open afterwards.

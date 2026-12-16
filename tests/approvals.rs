@@ -69,7 +69,25 @@ fn a_rule_covers_one_folder_one_provider_and_one_exact_action() {
             "{action}"
         );
     }
+    assert_eq!(store.rules("a").unwrap().len(), 1);
+    store.forget("a", "codex", "cargo test").unwrap();
+    assert!(!store.allowed("a", "codex", "cargo test").unwrap());
+    store.allow("a", "codex", "cargo test").unwrap();
     store.set_trusted("a", false).unwrap();
     assert!(!store.trusted("a").unwrap());
     assert!(!store.allowed("a", "codex", "cargo test").unwrap());
+}
+
+#[test]
+fn a_server_list_keeps_names_and_states_and_drops_targets() {
+    let seen = claude::mcp_states(
+        "Checking MCP server health\u{2026}\n\n\
+         plugin:a:b: https://x.test/mcp?key=SECRET (HTTP) - \u{2714} Connected\n\
+         tool: npx -y tool --flag - ! Needs authentication\n",
+    );
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0]["name"], "plugin:a:b");
+    assert_eq!(seen[0]["state"], "Connected");
+    assert_eq!(seen[1]["state"], "Needs authentication");
+    assert!(!format!("{seen:?}").contains("SECRET"));
 }

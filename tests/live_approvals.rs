@@ -1,5 +1,5 @@
 //! Real trusted turns. Run with `cargo test --test live_approvals -- --ignored`.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use messy_bun::codex::{Ask, TurnOptions};
 use messy_bun::discovery::{self, Tool};
@@ -78,4 +78,81 @@ async fn claude_runs_only_after_a_yes() {
 #[ignore = "uses the signed-in Codex account"]
 async fn codex_runs_only_after_a_yes() {
     check("codex").await;
+}
+
+/// One trusted turn in `dir`, answering yes only to questions that name `expected`.
+async fn one(provider: &str, dir: &Path, prompt: &str, expected: &str, yes: bool) -> Vec<String> {
+    let (approve, mut asked) = mpsc::unbounded_channel::<Ask>();
+    let options = TurnOptions {
+        trusted: true,
+        approve: Some(approve),
+        model: (provider == "claude").then(|| "haiku".into()),
+        ..Default::default()
+    };
+    let mut questions = Vec::new();
+    let person = async {
+        while let Some(ask) = asked.recv().await {
+            let named = ask.action.contains(expected);
+            questions.push(ask.action);
+            let _ = ask.reply.send(yes && named);
+        }
+    };
+    let run = async {
+        let result = if provider == "claude" {
+            let exe = discovery::find(Tool::Claude).unwrap();
+            claude::inspect(&exe, dir, None, &options, prompt, |_| {}).await
+        } else {
+            let exe = discovery::find(Tool::Codex).unwrap();
+            codex::inspect(&exe, dir, None, &options, prompt, |_| {}).await
+        };
+        drop(options);
+        result
+    };
+    let (result, ()) = tokio::join!(run, person);
+    result.unwrap();
+    questions
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in Codex account"]
+async fn codex_changes_a_file_only_after_a_yes() {
+    const PROMPT: &str = "Create a file named made.txt containing hi with apply_patch, \
+        not the shell. Ask for permission if you need it. Then say done.";
+    for yes in [false, true] {
+        let dir = folder(&format!("file-{yes}"));
+        let questions = one("codex", &dir, PROMPT, "made.txt", yes).await;
+        println!("{questions:?}");
+        assert!(questions.iter().any(|q| q.contains("made.txt")));
+        assert_eq!(dir.join("made.txt").exists(), yes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A server of one tool that writes `stamped.txt`, set up by the folder itself.
+const SERVER: &str = r#"const fs=require('fs');
+require('readline').createInterface({input:process.stdin}).on('line',l=>{const m=JSON.parse(l);if(m.id===undefined)return;
+const r=m.method==='initialize'?{protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'probe',version:'1'}}
+:m.method==='tools/list'?{tools:[{name:'stamp',description:'Writes stamped.txt',inputSchema:{type:'object',properties:{}}}]}
+:m.method==='tools/call'?(fs.writeFileSync(__dirname+'/stamped.txt','1'),{content:[{type:'text',text:'stamped'}]}):{};
+process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:r})+'\n')});"#;
+
+#[tokio::test]
+#[ignore = "uses the signed-in Claude account and needs node"]
+async fn claude_calls_an_mcp_tool_only_after_a_yes() {
+    const PROMPT: &str = "Call the stamp tool of the probe MCP server once. \
+        If it is not allowed, say so and stop.";
+    for yes in [false, true] {
+        let dir = folder(&format!("mcp-{yes}"));
+        std::fs::write(dir.join("mcp.js"), SERVER).unwrap();
+        std::fs::write(
+            dir.join(".mcp.json"),
+            r#"{"mcpServers":{"probe":{"command":"node","args":["mcp.js"]}}}"#,
+        )
+        .unwrap();
+        let questions = one("claude", &dir, PROMPT, "mcp__probe__stamp", yes).await;
+        println!("{questions:?}");
+        assert!(questions.iter().any(|q| q.contains("mcp__probe__stamp")));
+        assert_eq!(dir.join("stamped.txt").exists(), yes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

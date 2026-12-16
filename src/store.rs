@@ -1101,6 +1101,32 @@ impl Store {
             .map_err(failed)
     }
 
+    pub fn rules(&self, project: &str) -> io::Result<Vec<Value>> {
+        let mut query = self
+            .0
+            .prepare(
+                "SELECT provider, action FROM approval_rules WHERE project = ?1
+                 ORDER BY provider, action",
+            )
+            .map_err(failed)?;
+        let rows = query
+            .query_map([project], |row| {
+                Ok(json!({"provider": row.get::<_, String>(0)?, "action": row.get::<_, String>(1)?}))
+            })
+            .map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
+    pub fn forget(&self, project: &str, provider: &str, action: &str) -> io::Result<()> {
+        self.0
+            .execute(
+                "DELETE FROM approval_rules WHERE project = ?1 AND provider = ?2 AND action = ?3",
+                [project, provider, action],
+            )
+            .map(|_| ())
+            .map_err(failed)
+    }
+
     pub fn set_instructions(&self, path: &str, instructions: &str) -> io::Result<()> {
         if instructions.len() > MAX_INSTRUCTIONS {
             return Err(io::Error::other("Those instructions are too long."));

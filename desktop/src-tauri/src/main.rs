@@ -664,6 +664,38 @@ fn trust_folder(db: State<'_, Db>, path: String, trusted: bool) -> Result<(), St
 }
 
 #[tauri::command]
+fn list_rules(db: State<'_, Db>, path: String) -> Result<Vec<Value>, String> {
+    db.lock()?.rules(&path).map_err(text)
+}
+
+#[tauri::command]
+fn remove_rule(
+    db: State<'_, Db>,
+    path: String,
+    provider: String,
+    action: String,
+) -> Result<(), String> {
+    db.lock()?.forget(&path, &provider, &action).map_err(text)
+}
+
+#[tauri::command]
+async fn claude_servers(
+    app: AppHandle,
+    db: State<'_, Db>,
+    account: String,
+    path: String,
+) -> Result<Vec<Value>, String> {
+    if !db.lock()?.trusted(&path).map_err(text)? {
+        return Err("Trust this folder first.".to_owned());
+    }
+    let (_, home) = profile(&app, "claude", &account)?;
+    let executable = discovery::find(Tool::Claude).map_err(text)?;
+    claude::mcp_servers(&executable, home.as_deref(), Path::new(&path))
+        .await
+        .map_err(text)
+}
+
+#[tauri::command]
 fn answer_approval(
     approvals: State<'_, Approvals>,
     id: String,
@@ -1085,6 +1117,9 @@ fn main() {
             delete_project,
             set_instructions,
             trust_folder,
+            list_rules,
+            remove_rule,
+            claude_servers,
             answer_approval
         ])
         .run(tauri::generate_context!())

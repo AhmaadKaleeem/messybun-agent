@@ -502,11 +502,16 @@ pub async fn run_read_only_turn(
                 if item["type"] == "fileChange"
                     && let Some(id) = item["id"].as_str()
                 {
-                    let paths: Vec<&str> = item["changes"]
+                    // The person sees each file and what changes in it.
+                    let paths: Vec<String> = item["changes"]
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(|change| change["path"].as_str())
+                        .filter_map(|change| {
+                            let path = change["path"].as_str()?;
+                            let diff = change["diff"].as_str().unwrap_or_default();
+                            Some(format!("{path}\n{}", diff.trim_end()))
+                        })
                         .collect();
                     file_changes.insert(id.to_owned(), paths.join("\n"));
                 }
@@ -590,7 +595,11 @@ async fn decide(
             json!({ "decision": verdict(yes) })
         }
         "mcpServer/elicitation/request" => {
-            let action = format!("{}\n{}", text("serverName"), text("message"));
+            let mut action = format!("{}\n{}", text("serverName"), text("message"));
+            let input = &params["_meta"]["tool_params"];
+            if !input.is_null() {
+                action.push_str(&format!("\n{input}"));
+            }
             json!({ "action": verdict(ask(options, action, false).await) })
         }
         // Grants nothing beyond the sandbox the turn started with.
