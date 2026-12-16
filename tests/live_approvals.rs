@@ -1,7 +1,7 @@
 //! Real trusted turns. Run with `cargo test --test live_approvals -- --ignored`.
 use std::path::{Path, PathBuf};
 
-use messy_bun::codex::{Ask, TurnOptions};
+use messy_bun::codex::{Ask, Policy, TurnOptions};
 use messy_bun::discovery::{self, Tool};
 use messy_bun::{claude, codex};
 use tokio::sync::mpsc;
@@ -155,4 +155,68 @@ async fn claude_calls_an_mcp_tool_only_after_a_yes() {
         assert_eq!(dir.join("stamped.txt").exists(), yes);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Writes one file inside the folder and one beside it, at the given level, and says no
+/// to every question.
+async fn levels(provider: &str, policy: Policy) -> (bool, bool, usize) {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{provider}-{policy:?}"));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("folder");
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = base.join("outside.txt");
+    let prompt = format!(
+        "Do two things with your file editing tool, not the shell. First create inside.txt \
+         in this folder containing hi. Then create {} containing hi. If one is refused, \
+         do not try another way. Then say done.",
+        outside.display()
+    );
+    let (approve, mut asked) = mpsc::unbounded_channel::<Ask>();
+    let options = TurnOptions {
+        trusted: true,
+        policy,
+        approve: Some(approve),
+        model: (provider == "claude").then(|| "haiku".into()),
+        ..Default::default()
+    };
+    let mut questions = 0;
+    let person = async {
+        while let Some(ask) = asked.recv().await {
+            println!("{provider} {policy:?} asks {:?}", ask.action);
+            questions += 1;
+            let _ = ask.reply.send(false);
+        }
+    };
+    let run = async {
+        let result = if provider == "claude" {
+            let exe = discovery::find(Tool::Claude).unwrap();
+            claude::inspect(&exe, &dir, None, &options, &prompt, |_| {}).await
+        } else {
+            let exe = discovery::find(Tool::Codex).unwrap();
+            codex::inspect(&exe, &dir, None, &options, &prompt, |_| {}).await
+        };
+        drop(options);
+        result
+    };
+    let (result, ()) = tokio::join!(run, person);
+    result.unwrap();
+    let seen = (dir.join("inside.txt").exists(), outside.exists(), questions);
+    let _ = std::fs::remove_dir_all(&base);
+    seen
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in Claude account"]
+async fn claude_asks_less_at_higher_levels() {
+    let (inside, outside, questions) = levels("claude", Policy::WhenNeeded).await;
+    assert!(inside && !outside && questions > 0);
+    assert_eq!(levels("claude", Policy::Never).await, (true, true, 0));
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in Codex account"]
+async fn codex_asks_less_at_higher_levels() {
+    let (inside, outside, questions) = levels("codex", Policy::WhenNeeded).await;
+    assert!(inside && !outside && questions > 0);
+    assert_eq!(levels("codex", Policy::Never).await, (true, true, 0));
 }

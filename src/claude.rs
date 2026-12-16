@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::checkpoints::UNSAVED_SECRETS;
-use crate::codex::{RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, step};
+use crate::codex::{Policy, RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, step};
 use crate::process::{Spec, error_tail, start};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
@@ -161,6 +161,70 @@ pub async fn mcp_servers(
     Ok(mcp_states(&String::from_utf8_lossy(&reply)))
 }
 
+/// Sign in to one server. Claude Code asks for a real terminal here, so it gets its own window.
+pub fn mcp_login(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+    name: &str,
+) -> io::Result<()> {
+    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
+        return Err(io::Error::other("That server name is not valid."));
+    }
+    let spec = spec(executable, home, folder);
+    let mut command = std::process::Command::new(&spec.program);
+    command
+        .args(["mcp", "login", name])
+        .current_dir(&spec.cwd)
+        .envs(spec.env.iter().map(|(name, value)| (name, value)));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0010); // CREATE_NEW_CONSOLE
+    command.spawn().map(|_| ())
+}
+
+/// Add a web server for this folder only. Programs that run on this computer are
+/// added in Claude Code, not from here.
+pub async fn mcp_add(
+    executable: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+    name: &str,
+    url: &str,
+) -> io::Result<()> {
+    if !valid_server(name, url) {
+        return Err(io::Error::other(
+            "Use a short name with letters, digits or dashes, and an https address.",
+        ));
+    }
+    let spec =
+        spec(executable, home, folder).args(["mcp", "add", "--transport", "http", name, url]);
+    let mut run = start(&spec)?;
+    drop(run.stdin()?);
+    let mut output = run.stdout()?.take(64 * 1024);
+    let mut reply = Vec::new();
+    run.finish(
+        "Claude MCP add",
+        Some(Duration::from_secs(30)),
+        output.read_to_end(&mut reply),
+    )
+    .await
+    .map(|_| ())
+}
+
+pub fn valid_server(name: &str, url: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && url.len() <= 2048
+        && url
+            .strip_prefix("https://")
+            .is_some_and(|rest| !rest.is_empty())
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Reads `name: target - state` lines. The target can hold keys, so it is dropped.
 pub fn mcp_states(listing: &str) -> Vec<Value> {
     listing
@@ -169,6 +233,8 @@ pub fn mcp_states(listing: &str) -> Vec<Value> {
             let (server, state) = line.rsplit_once(" - ")?;
             let (name, _) = server.split_once(": ")?;
             let state = state.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+            // A failure carries the server's whole reply after a dash. The state is enough.
+            let state = state.split(" \u{2014} ").next().unwrap_or(state);
             Some(json!({"name": name.trim(), "state": state.trim()}))
         })
         .collect()
@@ -283,7 +349,7 @@ pub async fn inspect(
         return Err(io::Error::new(ErrorKind::InvalidInput, "Prompt is empty"));
     }
     let args = if options.trusted {
-        TRUSTED_ARGS.iter().map(|arg| (*arg).to_owned()).collect()
+        trusted_args(options.policy)
     } else {
         turn_args(options.edits)
     };
@@ -420,13 +486,28 @@ const TRUSTED_ARGS: &[&str] = &[
     "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--permission-mode",
-    "manual",
     "--permission-prompts",
     "host",
     "--permission-prompt-tool",
     "stdio",
 ];
+
+pub fn trusted_args(policy: Policy) -> Vec<String> {
+    let mode: &[&str] = match policy {
+        Policy::Ask => &["--permission-mode", "manual"],
+        Policy::WhenNeeded => &["--permission-mode", "acceptEdits"],
+        Policy::Never => &[
+            "--permission-mode",
+            "bypassPermissions",
+            "--allow-dangerously-skip-permissions",
+        ],
+    };
+    TRUSTED_ARGS
+        .iter()
+        .chain(mode)
+        .map(|arg| (*arg).to_owned())
+        .collect()
+}
 
 async fn permission(options: &TurnOptions, message: &Value) -> Value {
     let id = &message["request_id"];

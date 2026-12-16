@@ -15,7 +15,7 @@ import { Commits } from "./commits";
 import { Commands } from "./commands";
 import { useSignIn } from "./signin";
 
-type Project = { path: string; instructions: string; trusted: boolean };
+type Project = { path: string; instructions: string; trusted: number };
 type Model = { id: string; name: string; efforts: string[] };
 type Limit = { label: string; used: number; resets: string | number | null };
 type Overview = { plan: string | null; models: Model[]; limits: Limit[] };
@@ -379,19 +379,32 @@ function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (allow: boolean, alway
   );
 }
 
-function TrustFolder({ name, onTrust, onClose }: { name: string; onTrust: () => void; onClose: () => void }) {
+const POLICY_NOTE: Record<number, string> = {
+  1: "Your setup loads here. It asks before it changes anything.",
+  2: "Your setup loads here. It changes and deletes files in this folder without asking. It asks for the rest.",
+  3: "Full access. Nothing asks. It can change anything you can change on this computer.",
+};
+
+function TrustFolder({ name, level, onTrust, onClose }: { name: string; level: number; onTrust: () => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => dialog.current?.showModal(), []);
+  const full = level === 3;
   return (
     <dialog ref={dialog} className="instructions" aria-labelledby="trust-title" onClose={onClose}>
       <div className="body">
-        <h2 id="trust-title">Do you trust {name}?</h2>
+        <h2 id="trust-title">{full ? `Give full access from ${name}?` : `Do you trust ${name}?`}</h2>
         <p>Claude Code and Codex will load your own setup here, with your skills, plugins, servers, hooks and the files in this folder that configure them.</p>
-        <p>They ask before an action your own rules do not already allow. Your hooks and allowed tools run without asking.</p>
-        <p className="quiet">An action you allow can change anything you can change on this computer. Trust only folders you know.</p>
+        {full ? (
+          <p className="error">They run any command and change or delete any file on this computer without asking. A hostile file or web page can steer them. The checkpoint covers this folder only.</p>
+        ) : (
+          <>
+            <p>{level === 2 ? "They change and delete files in this folder without asking. They ask for the rest." : "They ask before an action your own rules do not already allow."} Your hooks and allowed tools run without asking.</p>
+            <p className="quiet">An action you allow can change anything you can change on this computer. Trust only folders you know.</p>
+          </>
+        )}
         <div className="actions">
           <button type="button" className="btn" autoFocus onClick={() => dialog.current?.close()}>Cancel</button>
-          <button type="button" className="btn primary" onClick={() => { onTrust(); dialog.current?.close(); }}>Trust this folder</button>
+          <button type="button" className={full ? "btn danger" : "btn primary"} onClick={() => { onTrust(); dialog.current?.close(); }}>{full ? "Give full access" : "Trust this folder"}</button>
         </div>
       </div>
     </dialog>
@@ -468,7 +481,7 @@ function Workspace() {
   const [editsFor, setEditsFor] = useState("");
   const [project, setProject] = useState(() => stored("messy-bun.project", ""));
   const [asks, setAsks] = useState<Ask[]>([]);
-  const [trusting, setTrusting] = useState("");
+  const [trusting, setTrusting] = useState({ path: "", level: 0 });
   const [prompt, setPrompt] = useState("");
   const [search, setSearch] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -528,7 +541,8 @@ function Workspace() {
     ?? (unusable(accounts[0]) ? accounts.find((a) => stateOf(a) === "in" || stateOf(a) === "apikey") : undefined)
     ?? accounts[0];
   const scope = `${folder.trim()}|${accountKey(account)}`;
-  const trusted = !!projects.find((p) => p.path === folder)?.trusted;
+  const level = projects.find((p) => p.path === folder)?.trusted ?? 0;
+  const trusted = level > 0;
   const edits = !trusted && account.provider === "claude" && editsFor === scope;
   const accountProblem = unusable(account)
     ? `${PROVIDER_NAME[account.provider]} is not ${stateOf(account) === "missing" ? "installed" : "signed in"}. Choose another account or see Accounts.` : "";
@@ -678,10 +692,10 @@ function Workspace() {
     }
   }
 
-  async function setTrust(path: string, trust: boolean) {
+  async function setTrust(path: string, level: number) {
     try {
       await invoke("open_project", { path });
-      await invoke("trust_folder", { path, trusted: trust });
+      await invoke("trust_folder", { path, level });
       await refreshProjects();
     } catch (reason) {
       setNotice(String(reason));
@@ -1201,16 +1215,21 @@ function Workspace() {
                     </>
                   )}
                   {folder.trim() && (
-                    <Select aria-label="What it may do with your files" value={trusted ? "trusted" : edits ? "direct" : ""} disabled={running}
+                    <Select aria-label="What it may do with your files" value={trusted ? String(level) : edits ? "direct" : ""} disabled={running}
                       onChange={(event) => {
                         const next = event.target.value;
-                        if (next === "trusted") return void setTrusting(folder);
-                        if (trusted) void setTrust(folder, false);
+                        const asked = Number(next) || 0;
+                        // Trusting a folder, and turning off every question, are both confirmed.
+                        if (asked && (!trusted || asked === 3)) return void setTrusting({ path: folder, level: asked });
+                        if (asked) return void setTrust(folder, asked);
+                        if (trusted) void setTrust(folder, 0);
                         setEditsFor(next ? scope : "");
                       }}>
                       <option value="">suggests changes</option>
                       {account.provider === "claude" && <option value="direct">changes files itself</option>}
-                      <option value="trusted">uses my setup and asks first</option>
+                      <option value="1">asks for approval</option>
+                      <option value="2">asks when needed</option>
+                      <option value="3">never asks</option>
                     </Select>
                   )}
                   {!starting && folderPick}
@@ -1221,7 +1240,7 @@ function Workspace() {
               </div>
               <p className="note" role="status">{notice || accountsError || accountProblem
                 || (edits ? "Claude Code will change files here without asking. A checkpoint is saved first. Files your Git ignores are not in it."
-                  : trusted ? "Your setup loads here. A checkpoint is saved first. Turning this off forgets the actions you always allow." : "")}</p>
+                  : trusted ? POLICY_NOTE[level] : "")}</p>
             </form>
             {starting && (
               <div className="start">
@@ -1249,7 +1268,8 @@ function Workspace() {
         )}
       </main>
 
-      {trusting && <TrustFolder name={folderName(trusting)} onTrust={() => void setTrust(trusting, true)} onClose={() => setTrusting("")} />}
+      {trusting.path && <TrustFolder name={folderName(trusting.path)} level={trusting.level}
+        onTrust={() => void setTrust(trusting.path, trusting.level)} onClose={() => setTrusting({ path: "", level: 0 })} />}
       {signing.dialog}
     </div>
   );

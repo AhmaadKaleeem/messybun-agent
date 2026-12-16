@@ -6,22 +6,53 @@ type Server = { name: string; state: string };
 const NAME = { codex: "Codex", claude: "Claude Code" };
 
 /** What a trusted folder may do without asking, and the servers Claude Code reaches from it. */
+const needsSignIn = (server: Server) => server.state.startsWith("Needs");
+
+/** Claude Code puts where a server comes from in front of its name. */
+function described(server: Server) {
+  if (server.name.startsWith("claude.ai ")) return { title: server.name.slice(10), from: "from claude.ai" };
+  if (server.name.startsWith("plugin:")) return { title: server.name.split(":").pop()!, from: `from the ${server.name.split(":")[1]} plugin` };
+  if (server.state.startsWith("Pending")) return { title: server.name, from: "from a file in this folder" };
+  return { title: server.name, from: "added on this computer" };
+}
+
 export function Setup({ folder, name, account }: { folder: string; name: string; account: string }) {
   const [rules, setRules] = useState<Rule[]>([]);
   const [servers, setServers] = useState<Server[]>();
   const [error, setError] = useState("");
+  const [adding, setAdding] = useState({ name: "", url: "" });
+  const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const load = () => invoke<Rule[]>("list_rules", { path: folder }).then(setRules);
 
-  function open() {
+  function check() {
     setError("");
     setServers(undefined);
-    dialog.current?.showModal();
-    void load().catch((reason) => setError(String(reason)));
     void invoke<Server[]>("claude_servers", { path: folder, account })
       .then(setServers)
       .catch((reason) => { setServers([]); setError(String(reason)); });
   }
+  function open() {
+    dialog.current?.showModal();
+    check();
+    void load().catch((reason) => setError(String(reason)));
+  }
+  async function add() {
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("claude_server_add", { path: folder, account, ...adding });
+      setAdding({ name: "", url: "" });
+      check();
+    } catch (reason) {
+      setError(String(reason));
+    }
+    setBusy(false);
+  }
+  const signIn = (server: string) => void invoke("claude_server_sign_in", { path: folder, account, name: server })
+    .catch((reason) => setError(String(reason)));
+  // What needs the person comes first.
+  const sorted = [...(servers ?? [])].sort((a, b) => Number(needsSignIn(b)) - Number(needsSignIn(a)) || a.name.localeCompare(b.name));
 
   return (
     <>
@@ -40,13 +71,33 @@ export function Setup({ folder, name, account }: { folder: string; name: string;
                 .then(load).catch((reason) => setError(String(reason)))}>Remove</button>
             </div>
           ))}
-          <h3>Claude Code servers</h3>
-          {!servers && <p className="quiet">Checking each server…</p>}
+          <div className="head">
+            <h3>Claude Code servers</h3>
+            <button type="button" className="quiet-btn" disabled={!servers} onClick={check}>Check again</button>
+          </div>
+          {!servers && <p className="quiet">Checking each server. This can take a minute.</p>}
           {servers?.length === 0 && !error && <p className="quiet">No MCP servers are set up.</p>}
           <ul className="servers">
-            {servers?.map((server) => <li key={server.name}><span>{server.name}</span><span>{server.state}</span></li>)}
+            {sorted.map((server) => {
+              const { title, from } = described(server);
+              return (
+                <li key={server.name}>
+                  <span>{title}<small>{from}</small></span>
+                  {needsSignIn(server)
+                    ? <button type="button" className="btn" aria-label={`Sign in to ${title}`} onClick={() => signIn(server.name)}>Sign in</button>
+                    : <span className={server.state === "Connected" ? "state" : "state wait"}>{server.state.startsWith("Pending") ? "Loads in this folder" : server.state}</span>}
+                </li>
+              );
+            })}
           </ul>
-          {servers?.some((server) => server.state.startsWith("Pending")) && <p className="quiet">A server that waits for approval still loads in this folder. Its tools ask first.</p>}
+          {servers?.some(needsSignIn) && <p className="quiet">Sign in opens a terminal and your browser. Press Check again when it closes.</p>}
+          <h3>Add a web server</h3>
+          <div className="add">
+            <input aria-label="Server name" placeholder="Name" value={adding.name} onChange={(event) => setAdding({ ...adding, name: event.target.value })} />
+            <input aria-label="Server address" placeholder="https address" value={adding.url} onChange={(event) => setAdding({ ...adding, url: event.target.value })} />
+            <button type="button" className="btn" disabled={busy || !adding.name || !adding.url} onClick={() => void add()}>Add</button>
+          </div>
+          <p className="quiet">It is added for this folder. For claude.ai connectors, add them in your claude.ai settings. For a server that runs on this computer, or to remove one, use claude mcp in a terminal.</p>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             <button type="button" className="btn" onClick={() => dialog.current?.close()}>Close</button>

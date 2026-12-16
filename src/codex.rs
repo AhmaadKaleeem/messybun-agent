@@ -255,8 +255,55 @@ pub struct TurnOptions {
     pub edits: bool,
     /// The person trusts this folder: load their own setup and ask before actions.
     pub trusted: bool,
+    /// How often a trusted turn asks.
+    pub policy: Policy,
     /// Where a trusted turn asks. Without it every request is refused.
     pub approve: Option<UnboundedSender<Ask>>,
+}
+
+/// How often a trusted turn asks, as the person chose for the folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Policy {
+    /// Before anything that changes something.
+    #[default]
+    Ask,
+    /// Changes inside the folder run. The rest asks.
+    WhenNeeded,
+    /// Nothing asks and nothing is sandboxed.
+    Never,
+}
+
+impl Policy {
+    /// The level saved for a folder. Zero and unknown levels are not trusted.
+    pub fn from_level(level: u8) -> Option<Self> {
+        match level {
+            1 => Some(Self::Ask),
+            2 => Some(Self::WhenNeeded),
+            3 => Some(Self::Never),
+            _ => None,
+        }
+    }
+
+    /// Codex approval policy, thread sandbox and turn sandbox.
+    fn codex(options: &TurnOptions) -> (&'static str, &'static str, Value) {
+        let read_only = json!({"type": "readOnly", "networkAccess": false});
+        match options.policy {
+            _ if !options.trusted => ("never", "read-only", read_only),
+            Self::Ask => ("on-request", "read-only", read_only),
+            Self::WhenNeeded => (
+                "on-request",
+                "workspace-write",
+                // The temporary folders are outside the person's folder, so they ask too.
+                json!({"type": "workspaceWrite", "networkAccess": false,
+                    "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}),
+            ),
+            Self::Never => (
+                "never",
+                "danger-full-access",
+                json!({"type": "dangerFullAccess"}),
+            ),
+        }
+    }
 }
 
 /// One action a provider wants to take. A dropped reply means no.
@@ -269,6 +316,9 @@ pub struct Ask {
 }
 
 pub(crate) async fn ask(options: &TurnOptions, action: String, rememberable: bool) -> bool {
+    if options.trusted && options.policy == Policy::Never {
+        return true;
+    }
     let Some(approve) = &options.approve else {
         return false;
     };
@@ -380,14 +430,9 @@ pub async fn run_read_only_turn(
             "Codex native subscription required",
         ));
     }
-    // A resumed thread is held to the same rules as a new one. A trusted folder keeps the
-    // read-only sandbox, so anything that writes has to ask first.
-    let policy = if options.trusted {
-        "on-request"
-    } else {
-        "never"
-    };
-    let mut params = json!({ "sandbox": "read-only", "approvalPolicy": policy });
+    // A resumed thread is held to the same rules as a new one.
+    let (policy, sandbox, turn_sandbox) = Policy::codex(options);
+    let mut params = json!({ "sandbox": sandbox, "approvalPolicy": policy });
     let method = match &options.resume {
         Some(thread) => {
             params["threadId"] = json!(thread);
@@ -410,7 +455,7 @@ pub async fn run_read_only_turn(
         "params": {
             "threadId": thread_id, "input": [{ "type": "text", "text": prompt, "text_elements": [] }],
             "approvalPolicy": policy,
-            "sandboxPolicy": { "type": "readOnly", "networkAccess": false }
+            "sandboxPolicy": turn_sandbox
         }
     });
     if let Some(model) = &options.model {

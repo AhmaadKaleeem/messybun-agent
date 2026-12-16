@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use messy_bun::claude;
-use messy_bun::codex::{Ask, TurnOptions};
+use messy_bun::codex::{Ask, Policy, TurnOptions};
 use messy_bun::store::Store;
 use tokio::sync::mpsc;
 
@@ -55,7 +55,7 @@ async fn nothing_runs_without_a_yes() {
 #[test]
 fn a_rule_covers_one_folder_one_provider_and_one_exact_action() {
     let store = Store::open(Path::new(":memory:")).unwrap();
-    store.set_trusted("a", true).unwrap();
+    store.set_trust("a", 1).unwrap();
     store.allow("a", "codex", "cargo test").unwrap();
     assert!(store.allowed("a", "codex", "cargo test").unwrap());
     for (folder, provider, action) in [
@@ -73,8 +73,9 @@ fn a_rule_covers_one_folder_one_provider_and_one_exact_action() {
     store.forget("a", "codex", "cargo test").unwrap();
     assert!(!store.allowed("a", "codex", "cargo test").unwrap());
     store.allow("a", "codex", "cargo test").unwrap();
-    store.set_trusted("a", false).unwrap();
-    assert!(!store.trusted("a").unwrap());
+    store.set_trust("a", 0).unwrap();
+    assert_eq!(store.trust_level("a").unwrap(), 0);
+    assert!(store.set_trust("a", 4).is_err());
     assert!(!store.allowed("a", "codex", "cargo test").unwrap());
 }
 
@@ -83,11 +84,36 @@ fn a_server_list_keeps_names_and_states_and_drops_targets() {
     let seen = claude::mcp_states(
         "Checking MCP server health\u{2026}\n\n\
          plugin:a:b: https://x.test/mcp?key=SECRET (HTTP) - \u{2714} Connected\n\
-         tool: npx -y tool --flag - ! Needs authentication\n",
+         tool: npx -y tool --flag - ! Needs authentication\n\
+         web: https://x.test (HTTP) - \u{2718} Failed to connect \u{2014} HTTP 405: <html>\n",
     );
-    assert_eq!(seen.len(), 2);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[2]["state"], "Failed to connect");
     assert_eq!(seen[0]["name"], "plugin:a:b");
     assert_eq!(seen[0]["state"], "Connected");
     assert_eq!(seen[1]["state"], "Needs authentication");
     assert!(!format!("{seen:?}").contains("SECRET"));
+}
+
+#[test]
+fn each_level_maps_to_one_claude_mode_and_bad_servers_are_refused() {
+    let mode = |level| {
+        let args = claude::trusted_args(Policy::from_level(level).unwrap());
+        args[args.iter().position(|a| a == "--permission-mode").unwrap() + 1].clone()
+    };
+    assert_eq!(
+        [mode(1), mode(2), mode(3)],
+        ["manual", "acceptEdits", "bypassPermissions"]
+    );
+    assert!(Policy::from_level(0).is_none() && Policy::from_level(4).is_none());
+    assert!(claude::valid_server("docs", "https://example.com/mcp"));
+    for (name, url) in [
+        ("-x", "https://example.com"),
+        ("a b", "https://example.com"),
+        ("docs", "http://example.com"),
+        ("docs", "https://"),
+        ("docs", "node server.js"),
+    ] {
+        assert!(!claude::valid_server(name, url), "{name} {url}");
+    }
 }

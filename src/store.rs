@@ -996,7 +996,7 @@ impl Store {
                 Ok(json!({
                     "path": row.get::<_, String>(0)?,
                     "instructions": row.get::<_, String>(1)?,
-                    "trusted": row.get::<_, bool>(2)?,
+                    "trusted": row.get::<_, u8>(2)?,
                 }))
             })
             .map_err(failed)?;
@@ -1051,15 +1051,19 @@ impl Store {
 
     /// Trust lets providers load the person's own setup in this folder. Removing it also
     /// forgets the saved approvals.
-    pub fn set_trusted(&self, path: &str, trusted: bool) -> io::Result<()> {
+    /// Level zero is not trusted. Higher levels ask less often.
+    pub fn set_trust(&self, path: &str, level: u8) -> io::Result<()> {
+        if level > 3 {
+            return Err(io::Error::other("That permission level does not exist."));
+        }
         self.open_project(path)?;
         self.0
             .execute(
                 "UPDATE projects SET trusted = ?2 WHERE path = ?1",
-                params![path, trusted],
+                params![path, level],
             )
             .map_err(failed)?;
-        if !trusted {
+        if level == 0 {
             self.0
                 .execute("DELETE FROM approval_rules WHERE project = ?1", [path])
                 .map_err(failed)?;
@@ -1067,7 +1071,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn trusted(&self, path: &str) -> io::Result<bool> {
+    pub fn trust_level(&self, path: &str) -> io::Result<u8> {
         self.0
             .query_row(
                 "SELECT trusted FROM projects WHERE path = ?1",
@@ -1075,7 +1079,7 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()
-            .map(|trusted| trusted.unwrap_or(false))
+            .map(Option::unwrap_or_default)
             .map_err(failed)
     }
 

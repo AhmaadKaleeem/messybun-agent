@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use messy_bun::accounts::{self, Provider};
 use messy_bun::checkpoints::Checkpoints;
-use messy_bun::codex::{Ask, TurnOptions, Update};
+use messy_bun::codex::{Ask, Policy, TurnOptions, Update};
 use messy_bun::discovery::{self, Tool};
 use messy_bun::git::Repo;
 use messy_bun::store::{ExecutionEvidence, NewRun, Store};
@@ -353,7 +353,8 @@ async fn run_task(
     approvals: State<'_, Approvals>,
 ) -> Result<String, String> {
     let (provider, home) = profile(&app, &provider, &account)?;
-    let trusted = db.lock()?.trusted(&project).map_err(text)?;
+    let policy = Policy::from_level(db.lock()?.trust_level(&project).map_err(text)?);
+    let trusted = policy.is_some();
     // Trust covers file changes, and asks for them.
     let edits = edits && !trusted;
     if edits && !matches!(provider, Provider::Claude) {
@@ -362,6 +363,7 @@ async fn run_task(
     let mut options = options(model, effort)?;
     options.edits = edits;
     options.trusted = trusted;
+    options.policy = policy.unwrap_or_default();
     let (approve, mut asked) = mpsc::unbounded_channel::<Ask>();
     options.approve = Some(approve);
     let path = Path::new(&project)
@@ -659,8 +661,8 @@ async fn delete_project(
 }
 
 #[tauri::command]
-fn trust_folder(db: State<'_, Db>, path: String, trusted: bool) -> Result<(), String> {
-    db.lock()?.set_trusted(&path, trusted).map_err(text)
+fn trust_folder(db: State<'_, Db>, path: String, level: u8) -> Result<(), String> {
+    db.lock()?.set_trust(&path, level).map_err(text)
 }
 
 #[tauri::command]
@@ -678,6 +680,20 @@ fn remove_rule(
     db.lock()?.forget(&path, &provider, &action).map_err(text)
 }
 
+/// The Claude Code program and profile for a folder the person trusts.
+fn trusted_claude(
+    app: &AppHandle,
+    db: &Db,
+    account: &str,
+    path: &str,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    if db.lock()?.trust_level(path).map_err(text)? == 0 {
+        return Err("Trust this folder first.".to_owned());
+    }
+    let (_, home) = profile(app, "claude", account)?;
+    Ok((discovery::find(Tool::Claude).map_err(text)?, home))
+}
+
 #[tauri::command]
 async fn claude_servers(
     app: AppHandle,
@@ -685,12 +701,35 @@ async fn claude_servers(
     account: String,
     path: String,
 ) -> Result<Vec<Value>, String> {
-    if !db.lock()?.trusted(&path).map_err(text)? {
-        return Err("Trust this folder first.".to_owned());
-    }
-    let (_, home) = profile(&app, "claude", &account)?;
-    let executable = discovery::find(Tool::Claude).map_err(text)?;
-    claude::mcp_servers(&executable, home.as_deref(), Path::new(&path))
+    let (claude_code, home) = trusted_claude(&app, &db, &account, &path)?;
+    claude::mcp_servers(&claude_code, home.as_deref(), Path::new(&path))
+        .await
+        .map_err(text)
+}
+
+#[tauri::command]
+fn claude_server_sign_in(
+    app: AppHandle,
+    db: State<'_, Db>,
+    account: String,
+    path: String,
+    name: String,
+) -> Result<(), String> {
+    let (claude_code, home) = trusted_claude(&app, &db, &account, &path)?;
+    claude::mcp_login(&claude_code, home.as_deref(), Path::new(&path), &name).map_err(text)
+}
+
+#[tauri::command]
+async fn claude_server_add(
+    app: AppHandle,
+    db: State<'_, Db>,
+    account: String,
+    path: String,
+    name: String,
+    url: String,
+) -> Result<(), String> {
+    let (claude_code, home) = trusted_claude(&app, &db, &account, &path)?;
+    claude::mcp_add(&claude_code, home.as_deref(), Path::new(&path), &name, &url)
         .await
         .map_err(text)
 }
@@ -1120,6 +1159,8 @@ fn main() {
             list_rules,
             remove_rule,
             claude_servers,
+            claude_server_sign_in,
+            claude_server_add,
             answer_approval
         ])
         .run(tauri::generate_context!())

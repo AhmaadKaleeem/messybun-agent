@@ -11,6 +11,21 @@
 - Setup, in a trusted folder, lists the saved rules with Remove. It lists the MCP servers that `claude mcp list` reports, with their state. It shows no server targets, because they can hold keys.
 - The app saves a checkpoint before a trusted turn. If it cannot, the turn does not start.
 
+## Permission levels
+The person chooses one level for each trusted folder. A checkpoint is saved first at every level.
+
+| Level | Claude Code | Codex |
+|---|---|---|
+| Asks for approval | `--permission-mode manual` | read-only sandbox, `on-request` |
+| Asks when needed | `--permission-mode acceptEdits` | workspace-write sandbox without temporary folders, `on-request` |
+| Never asks | `--permission-mode bypassPermissions` | `danger-full-access`, `never` |
+
+- Never asks has its own confirmation each time the person selects it. At this level a hostile prompt can act without an approval.
+- Asks when needed: Claude Code also deletes and moves files in the folder without asking.
+
+## MCP servers
+Setup can add an https server for the folder with `claude mcp add`. Sign in opens `claude mcp login` in its own terminal. The app does not remove servers.
+
 ## Limits
 - Hooks and the allow rules in the person's own settings run without a prompt in Messy Bun. The trust dialog says this.
 - A command that the person allows can change anything that the person can change. It is not limited to the folder.
