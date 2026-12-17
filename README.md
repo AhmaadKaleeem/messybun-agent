@@ -24,14 +24,14 @@ Messy Bun keeps all accounts open at once. Pick the account for each chat from a
 
 ## What is Messy Bun?
 
-Messy Bun is a control layer above the native agents. Codex stays Codex. Claude Code stays Claude Code. They keep their own sign-in, their own sessions and their own tools. Messy Bun adds the parts they lack when you use many accounts: one history, one account list, one place to review changes.
+Messy Bun is a control layer above the native agents. Codex stays Codex. Claude Code stays Claude Code. They keep their own sign-in, their own sessions and their own tools. Messy Bun adds the parts they lack when you use many accounts. You get one history, one account list and one place to review changes.
 
 ## What can I do with it?
 
 - **Run many accounts.** Add several accounts for each provider. Each has its own profile, so they never mix.
 - **Switch without losing the thread.** Move a chat to another account or provider. The next agent gets the recent turns, and a short summary for long chats. Claude Code, then Codex, then Claude Code again has worked on real accounts.
 - **Keep one environment per folder.** Each folder has its own chats, instructions and history, stored on your computer.
-- **Decide what an agent may change.** A new folder is read-only. Trust it, then choose how often the agent asks: for every action, when needed, or never. A restore point comes first.
+- **Decide what an agent may change.** A new folder is read-only. Trust it, then choose how often the agent asks. The levels are every action, when needed, or never. A restore point comes first.
 - **Review and undo.** Keep or reject each suggested change, compare versions line by line and put a file back. Local Git is built in.
 - **See the context.** A meter shows what a provider holds, split by part. Compact it from the app.
 - **Manage plugins and connectors.** Plugins show what they add to every chat. Connectors are listed per account.
