@@ -44,4 +44,4 @@ Checked in the built app on 2026-12-17 with the signed-in Claude Code account:
 - A question in a trusted folder, the agent's three changes, and the panel. Undo of the delete and the rename. The panel after a restart listed only the file still changed.
 - A comment on a line, a restart, then a question. The agent named the file, the line and the text of the comment.
 - In a folder that is not trusted, the agent proposed a delete and a rename. Keep, then Undo, put both files back.
-- Not checked in the built app with Codex. The core test above covers it.
+- Codex in the built app: the same question in a trusted folder. Codex asked before each of the delete, the rename and the create. The panel listed all three and Undo put them back. After Undo the panel was gone.
