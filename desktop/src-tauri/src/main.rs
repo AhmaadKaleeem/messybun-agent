@@ -182,6 +182,7 @@ fn main() {
             ipc::checkpoints::save_checkpoint,
             ipc::checkpoints::compare_checkpoint,
             ipc::checkpoints::restore_checkpoint,
+            ipc::checkpoints::review_changes,
             ipc::git::git_status,
             ipc::git::git_init,
             ipc::git::git_commit,

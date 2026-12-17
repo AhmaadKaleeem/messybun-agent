@@ -46,11 +46,64 @@ export function parse(output: string, finished = true): { text: string; edits: E
 }
 
 export type Line = { kind: "same" | "add" | "del"; text: string };
+/** An unchanged stretch folded away. */
+export type Row = Line | { skipped: number };
 
-// shortcut: trims only the shared start and end, use a real diff if changes get long.
+const MAX_CHANGES = 1000;
+
+/** Shortest list of added and removed lines (Myers), or null when there are more than MAX_CHANGES of them. */
+function shortest(a: string[], b: string[]): Line[] | null {
+  const n = a.length, m = b.length, off = n + m + 1;
+  const v = new Int32Array(2 * off + 1);
+  const trace: Int32Array[] = [];
+  for (let d = 0; d <= Math.min(n + m, MAX_CHANGES); d++) {
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) return walkBack(a, b, trace, d);
+    }
+  }
+  return null;
+}
+
+function walkBack(a: string[], b: string[], trace: Int32Array[], last: number): Line[] {
+  const out: Line[] = [];
+  let x = a.length, y = b.length;
+  for (let d = last; d > 0; d--) {
+    const v = trace[d], k = x - y;
+    const from = k === -d || (k !== d && v[k - 1 + d] < v[k + 1 + d]) ? k + 1 : k - 1;
+    const px = v[from + d], py = px - from;
+    while (x > px && y > py) { out.push({ kind: "same", text: a[x - 1] }); x--; y--; }
+    if (x === px) out.push({ kind: "add", text: b[py] });
+    else out.push({ kind: "del", text: a[px] });
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { out.push({ kind: "same", text: a[x - 1] }); x--; y--; }
+  return out.reverse();
+}
+
+/** Removed lines come before the added lines that replace them. */
+function removalsFirst(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].kind === "same") { out.push(lines[i++]); continue; }
+    let end = i;
+    while (end < lines.length && lines[end].kind !== "same") end++;
+    const run = lines.slice(i, end);
+    out.push(...run.filter((l) => l.kind === "del"), ...run.filter((l) => l.kind === "add"));
+    i = end;
+  }
+  return out;
+}
+
 export function diff(before: string, after: string): Line[] {
+  // The newline that ends both files is not a line of its own.
+  if (/\n$/.test(before) && /\n$/.test(after)) { before = before.replace(/\r?\n$/, ""); after = after.replace(/\r?\n$/, ""); }
   // A trailing newline is only noise when the other side is empty; otherwise it is a real blank line.
-  const split = (side: string, other: string) => (side ? (other ? side : side.replace(/\n$/, "")).split("\n") : []);
+  const split = (side: string, other: string) => (side ? (other ? side : side.replace(/\r?\n$/, "")).split(/\r?\n/) : []);
   const a = split(before, after);
   const b = split(after, before);
   let start = 0;
@@ -58,10 +111,36 @@ export function diff(before: string, after: string): Line[] {
   let end = 0;
   while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
   const lines = (list: string[], kind: Line["kind"]) => list.map((text) => ({ kind, text }));
-  return [
-    ...lines(a.slice(0, start), "same"),
-    ...lines(a.slice(start, a.length - end), "del"),
-    ...lines(b.slice(start, b.length - end), "add"),
-    ...lines(a.slice(a.length - end), "same"),
-  ];
+  const middleA = a.slice(start, a.length - end), middleB = b.slice(start, b.length - end);
+  // shortcut: past MAX_CHANGES edits the middle shows as one removed block and one added block.
+  const middle = shortest(middleA, middleB) ?? [...lines(middleA, "del"), ...lines(middleB, "add")];
+  return [...lines(a.slice(0, start), "same"), ...removalsFirst(middle), ...lines(a.slice(a.length - end), "same")];
 }
+
+/** Folds each unchanged stretch longer than twice `context` lines, keeping `context` lines beside each change. */
+export function hunks(lines: Line[], context = 3): Row[] {
+  const near = lines.map((line) => line.kind !== "same");
+  const keep = lines.map((_, i) => near.slice(Math.max(0, i - context), i + context + 1).some(Boolean));
+  const rows: Row[] = [];
+  let hidden = 0;
+  lines.forEach((line, i) => {
+    if (keep[i]) {
+      if (hidden) rows.push({ skipped: hidden });
+      hidden = 0;
+      rows.push(line);
+    } else hidden++;
+  });
+  // A file with no change at all has nothing to keep, so it folds into one row.
+  if (hidden) rows.push({ skipped: hidden });
+  return rows;
+}
+
+/** A comment the person wrote on one line of a change. It goes to the agent with the next question. */
+export type Note = { chat: string; file: string; line: number | null; quote: string; text: string };
+
+/** The line as the agent will read it, with its place and what the person wrote. */
+export const noteText = (note: Note) =>
+  `- ${note.file}, ${note.line ? `line ${note.line}` : "a line you removed"} ("${note.quote}"): ${note.text}`;
+
+/** Enough of the line to find it again, with nothing that could break out of the quotes. */
+export const quoteOf = (text: string) => text.replace(/["\\\p{C}]/gu, " ").trim().slice(0, 80);

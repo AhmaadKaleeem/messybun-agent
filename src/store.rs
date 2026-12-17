@@ -93,6 +93,7 @@ const MIGRATIONS: &[&str] = &[
         models TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY (provider, account)
      );",
+    "ALTER TABLE runs ADD COLUMN restore TEXT NOT NULL DEFAULT '';",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -249,6 +250,10 @@ fn task(row: &Row) -> rusqlite::Result<Value> {
         "steps": serde_json::from_str::<Value>(&text("steps")?).unwrap_or(json!([])),
         "decisions": serde_json::from_str::<Value>(&text("decisions")?).unwrap_or(json!({})),
     });
+    let restore = text("restore")?;
+    if !restore.is_empty() {
+        task["restore"] = restore.into();
+    }
     for name in ["started", "ended"] {
         if let Some(time) = row.get::<_, Option<i64>>(name)? {
             task[name] = time.into();
@@ -364,6 +369,14 @@ impl Store {
     pub fn output(&self, id: &str, output: &str) -> io::Result<()> {
         self.0
             .execute("UPDATE runs SET output = ?2 WHERE id = ?1", [id, output])
+            .map(|_| ())
+            .map_err(failed)
+    }
+
+    /// The checkpoint taken before the run, so its changes can be reviewed after a restart.
+    pub fn set_restore(&self, id: &str, restore: &str) -> io::Result<()> {
+        self.0
+            .execute("UPDATE runs SET restore = ?2 WHERE id = ?1", [id, restore])
             .map(|_| ())
             .map_err(failed)
     }

@@ -6,11 +6,12 @@ import { Plugins } from "./plugins";
 import { preloadConnectors } from "./connector-store";
 import { ContextMeter, LIMIT_KEY } from "./context";
 import { Setup } from "./setup";
-import { DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible } from "./edits";
+import { DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, noteText, parse, visible, type Note } from "./edits";
 import { accountLabel, chatOf, load, PROVIDER_NAME, STATUS_TEXT, trouble, type Account, type Decision, type Provider, type Task } from "./tasks";
 import { History } from "./history";
 import { Commits } from "./commits";
 import { Commands } from "./commands";
+import { ChangesPanel } from "./changes";
 import { useSignIn } from "./signin";
 import { Project, Rule, AccountState, Accounts, CHANGED, CLAUDE_EFFORTS, CLAUDE_MODELS, EFFORT_NAME, EXAMPLES, FALLBACK_ACCOUNTS, INSTALL_URL, Model, Overview, Review, accountKey, folderName, reviews, stored } from "./shared";
 import { CopyButton, Icon, LimitBar, Markdown, Progress, Select, Waiting, WindowControls } from "./ui";
@@ -38,6 +39,7 @@ function Workspace() {
   const [editsFor, setEditsFor] = useState("");
   const [project, setProject] = useState(() => stored("messy-bun.project", ""));
   const [asks, setAsks] = useState<Ask[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]); // review comments waiting for the next question
   const [trusting, setTrusting] = useState({ path: "", level: 0 });
   const [prompt, setPrompt] = useState("");
   const [search, setSearch] = useState("");
@@ -301,10 +303,14 @@ function Workspace() {
     // Not through focusOn: scrolling the sticky composer "into view" would stop the page following.
     promptRef.current?.focus({ preventScroll: true });
     const id = crypto.randomUUID();
+    // Comments on earlier changes in this chat go with the question.
+    const sent = notes.filter((n) => n.chat === (chat ?? id));
     const turn: Task = {
       id, chat: chat ?? id, provider: account.provider, account: account.name, model, effort,
       project: where, prompt: question, output: "", session: "", error: "", status: "running", started: Date.now(),
+      steps: sent.length ? [`Sent ${sent.length} ${sent.length === 1 ? "review comment" : "review comments"} with this question`] : undefined,
     };
+    if (sent.length) setNotes((list) => list.filter((n) => !sent.includes(n)));
     setTasks((list) => [turn, ...list]);
     setChat(turn.chat!);
     pinned.current = true;
@@ -321,6 +327,8 @@ function Workspace() {
     onStep.onmessage = (line) => patch(id, (t) => ({ steps: [...(t.steps ?? []), line] }));
     const onPlan = new Channel<Task["plan"]>();
     onPlan.onmessage = (plan) => patch(id, () => ({ plan }));
+    const onSaved = new Channel<string>();
+    onSaved.onmessage = (restore) => patch(id, () => ({ restore }));
     const onAsk = new Channel<Omit<Ask, "folder" | "provider">>();
     onAsk.onmessage = (ask) => {
       setAsks((list) => [...list, { ...ask, folder: turn.project, provider: turn.provider }]);
@@ -331,9 +339,9 @@ function Workspace() {
     try {
       const session = await invoke<string>("run_task", {
         id, chat: turn.chat, question, provider: turn.provider, account: turn.account, model, effort, project: turn.project,
-        prompt: `${trust ? TRUSTED_RULES : edits ? DIRECT_RULES : EDIT_RULES}\n\nQuestion: ${question}`,
+        prompt: `${trust ? TRUSTED_RULES : edits ? DIRECT_RULES : EDIT_RULES}\n\n${sent.length ? `The person commented on changes you made.\n${sent.map(noteText).join("\n")}\n\n` : ""}Question: ${question}`,
         edits,
-        onOutput, onStep, onPlan, onAsk,
+        onOutput, onStep, onPlan, onAsk, onSaved,
       });
       patch(id, () => ({ session, status: "completed", ended: Date.now() }));
       const count = parse(output).edits.length;
@@ -718,7 +726,8 @@ function Workspace() {
                           <b>{PROVIDER_NAME[turn.provider]}</b>
                           <span>{nameOf(turn.provider, turn.account)} account{turn.model && `, ${turn.model}`}{turn.started && `, ${new Date(turn.started).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}</span>
                         </p>
-                        {turn.status !== "running" && turn.steps?.some((line) => CHANGED.test(line)) && (
+                        {turn.restore && <ChangesPanel turn={turn} notes={notes} onNotes={setNotes} />}
+                        {!turn.restore && turn.status !== "running" && turn.steps?.some((line) => CHANGED.test(line)) && (
                           <div className="changed">
                             <p>These files changed while it worked. Open History to compare or undo.</p>
                             <ul>{turn.steps.filter((line) => CHANGED.test(line)).map((line, i) => <li key={i}>{line}</li>)}</ul>
@@ -757,6 +766,11 @@ function Workspace() {
                 <button type="button" className="btn latest" onClick={() => { pinned.current = true; setAway(false); toLatest(); }}>
                   <Icon name="down" />Jump to latest
                 </button>
+              )}
+              {notes.some((n) => n.chat === chat) && (
+                <p className="waiting-notes" role="status">
+                  {notes.filter((n) => n.chat === chat).length} review {notes.filter((n) => n.chat === chat).length === 1 ? "comment goes" : "comments go"} with your next question.
+                </p>
               )}
               {asks.map((ask) => <AskCard key={ask.id} ask={ask} onAnswer={(allow, always) => answer(ask, allow, always)} />)}
               {starting && folderPick}

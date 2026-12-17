@@ -427,3 +427,19 @@ dialog.manage input[aria-label^="Find"] { width: 100%; }
 .limits-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .limits-form fieldset { border: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 .limits-form .tick { display: flex; align-items: center; gap: 8px; color: inherit; }
+
+.review { max-width: 680px; }
+.review > p { margin-bottom: 8px; }
+.review .change { margin-top: 16px; }
+.review .diff { font-family: var(--mono); }
+.diff .mark { width: 36px; min-height: 24px; padding: 0; border: 0; background: none; color: inherit; text-indent: 0; text-align: center; cursor: pointer; }
+.diff .mark:hover { text-decoration: underline; }
+.diff .fold { padding-left: 14px; text-indent: 0; font: italic 13px var(--serif); color: var(--muted); background: var(--well); }
+.diff .note { margin: 0; padding: 6px 14px 6px 36px; font: 14px/1.4 var(--serif); color: var(--text); background: var(--well); }
+.diff .note b { font-weight: 600; margin-right: 6px; }
+.diff .note .link { margin-left: 10px; min-height: 24px; }
+.note-form { display: grid; gap: 8px; padding: 8px 14px 8px 36px; background: var(--well); font: 14px var(--serif); }
+.note-form label { display: grid; gap: 4px; }
+.note-form textarea { width: 100%; padding: 6px 10px; resize: vertical; }
+.note-form .btn, .note-form .quiet-btn { justify-self: start; }
+.waiting-notes { font-size: 13px; color: var(--muted); }

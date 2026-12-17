@@ -49,8 +49,10 @@ It passed on Windows with real Git. The tests found four faults. All four are fi
 
 A save that cannot read a file fails. Work that needs a checkpoint must not start in that case. Not covered: power loss during a restore. The state before the restore is in the `Before restore` checkpoint.
 
+## Review
+`Checkpoints::review` lists what changed since a checkpoint, with the text on both sides. [M15](M15-review.md) uses it.
+
 ## Remaining
-- A line by line difference view.
 - A test inside the built app on a real project.
 
 ## Reuse

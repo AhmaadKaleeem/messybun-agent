@@ -19,6 +19,9 @@ use crate::process::{Spec, start};
 
 /// Larger files are left out and listed.
 const MAX_FILE: u64 = 10 * 1024 * 1024;
+/// A review shows the text of a file only up to this size, and for this many files.
+const REVIEW_TEXT: u64 = 200 * 1024;
+const REVIEW_FILES: usize = 200;
 const MAX_FILES: usize = 50_000;
 const MAX_OUTPUT: u64 = 64 * 1024 * 1024;
 const LIMIT: Duration = Duration::from_secs(300);
@@ -518,6 +521,68 @@ impl Checkpoints {
                 json!({"path": path, "change": change})
             })
             .collect())
+    }
+
+    /// The text of a stored file, or `None` when it is missing, too large or not text.
+    async fn text(&self, blob: &str) -> io::Result<Option<String>> {
+        if blob.bytes().all(|b| b == b'0') {
+            return Ok(None);
+        }
+        let size: u64 = self
+            .line(&["cat-file", "-s", blob])
+            .await?
+            .parse()
+            .unwrap_or(u64::MAX);
+        if size > REVIEW_TEXT {
+            return Ok(None);
+        }
+        let bytes = self.git(&["cat-file", "blob", blob], &[]).await?;
+        Ok(String::from_utf8(bytes).ok())
+    }
+
+    /// What has happened since the checkpoint, with the text on both sides where it is small text.
+    /// A file that was moved and not edited is one `renamed` entry that names its old path in `from`.
+    /// `text` is false when a side exists but is not shown. `more` counts the files left off the list.
+    pub async fn review(&self, id: &str) -> io::Result<Value> {
+        let _one = ONE_AT_A_TIME.lock().await;
+        let then = self.tree(id).await?;
+        let (now, _) = self.snapshot().await?;
+        let output = self
+            .git(&["diff-tree", "-r", "-z", "-M100%", &then, &now], &[])
+            .await?;
+        let mut parts = output.split(|byte| *byte == 0);
+        let mut files = Vec::new();
+        let mut more = 0;
+        while let (Some(header), Some(path)) = (parts.next(), parts.next()) {
+            let header = String::from_utf8_lossy(header);
+            let fields: Vec<&str> = header.split(' ').collect();
+            let [_, _, old, new, status] = fields[..] else {
+                return Err(io::Error::other("Version history gave an unknown answer"));
+            };
+            let mut path = String::from_utf8_lossy(path).into_owned();
+            let renamed = status.starts_with('R');
+            let from = renamed.then(|| path.clone());
+            if renamed {
+                let Some(target) = parts.next() else { break };
+                path = String::from_utf8_lossy(target).into_owned();
+            }
+            if files.len() >= REVIEW_FILES {
+                more += 1;
+                continue;
+            }
+            let (before, after) = (self.text(old).await?, self.text(new).await?);
+            let missing = |blob: &str| blob.bytes().all(|b| b == b'0');
+            let shown = (missing(old) || before.is_some()) && (missing(new) || after.is_some());
+            let change = match status.as_bytes().first() {
+                Some(b'A') => "added",
+                Some(b'D') => "removed",
+                Some(b'R') => "renamed",
+                _ => "changed",
+            };
+            files.push(json!({"path": path, "from": from, "change": change,
+                "before": before, "after": after, "text": shown}));
+        }
+        Ok(json!({"files": files, "more": more}))
     }
 
     fn drop_empty_folders(&self, removed: &Path) {

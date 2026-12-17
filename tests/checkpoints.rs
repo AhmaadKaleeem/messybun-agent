@@ -360,3 +360,113 @@ async fn forgetting_a_folder_deletes_its_history_and_leaves_the_folder_alone() {
     assert_eq!(read(&folder, "src/a.txt").unwrap(), b"one");
     messy_bun::checkpoints::forget(&data, &folder).unwrap();
 }
+
+/// The entry for one path in a review.
+fn entry<'a>(review: &'a serde_json::Value, path: &str) -> &'a serde_json::Value {
+    review["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == path)
+        .unwrap_or_else(|| panic!("{path} is not in the review"))
+}
+
+#[tokio::test]
+async fn a_review_shows_what_changed_with_the_text_on_both_sides() {
+    let (folder, data) = places("review");
+    fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(folder.join("gone.txt"), "bye\n").unwrap();
+    fs::write(folder.join("old.txt"), "same words\n").unwrap();
+    fs::write(folder.join("quiet.txt"), "untouched\n").unwrap();
+    let history = open(&folder, &data).await;
+    let before = history.save("Before").await.unwrap();
+
+    // What an agent does on its own.
+    fs::write(folder.join("a.txt"), "one\nthree\n").unwrap();
+    fs::remove_file(folder.join("gone.txt")).unwrap();
+    fs::write(folder.join("new.txt"), "fresh\n").unwrap();
+    fs::rename(folder.join("old.txt"), folder.join("moved.txt")).unwrap();
+
+    let review = history.review(&before.id).await.unwrap();
+    assert_eq!(review["files"].as_array().unwrap().len(), 4);
+    assert_eq!(review["more"], 0);
+
+    let changed = entry(&review, "a.txt");
+    assert_eq!(changed["change"], "changed");
+    assert_eq!(changed["before"], "one\ntwo\n");
+    assert_eq!(changed["after"], "one\nthree\n");
+
+    let removed = entry(&review, "gone.txt");
+    assert_eq!(removed["change"], "removed");
+    assert_eq!(removed["before"], "bye\n");
+    assert!(removed["after"].is_null());
+
+    let added = entry(&review, "new.txt");
+    assert_eq!(added["change"], "added");
+    assert!(added["before"].is_null());
+    assert_eq!(added["after"], "fresh\n");
+
+    let moved = entry(&review, "moved.txt");
+    assert_eq!(moved["change"], "renamed");
+    assert_eq!(moved["from"], "old.txt");
+    assert_eq!(moved["after"], "same words\n");
+}
+
+#[tokio::test]
+async fn a_review_of_an_untouched_folder_is_empty() {
+    let (folder, data) = places("review-empty");
+    fs::write(folder.join("a.txt"), "one\n").unwrap();
+    let history = open(&folder, &data).await;
+    let before = history.save("Before").await.unwrap();
+    let review = history.review(&before.id).await.unwrap();
+    assert!(review["files"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_review_leaves_out_the_text_of_binary_and_large_files() {
+    let (folder, data) = places("review-binary");
+    fs::write(folder.join("image.bin"), [0u8, 159, 146, 150]).unwrap();
+    let history = open(&folder, &data).await;
+    let before = history.save("Before").await.unwrap();
+    fs::write(folder.join("image.bin"), [1u8, 159, 146, 150]).unwrap();
+    fs::write(folder.join("big.txt"), "x".repeat(300 * 1024)).unwrap();
+
+    let review = history.review(&before.id).await.unwrap();
+    for name in ["image.bin", "big.txt"] {
+        let file = entry(&review, name);
+        assert_eq!(file["text"], false, "{name}");
+        assert!(
+            file["before"].is_null() && file["after"].is_null(),
+            "{name}"
+        );
+    }
+    assert_eq!(entry(&review, "image.bin")["change"], "changed");
+    assert_eq!(entry(&review, "big.txt")["change"], "added");
+}
+
+#[tokio::test]
+async fn undoing_a_delete_and_a_rename_puts_the_files_back() {
+    let (folder, data) = places("review-undo");
+    fs::write(folder.join("gone.txt"), "bye\n").unwrap();
+    fs::write(folder.join("old.txt"), "same words\n").unwrap();
+    let history = open(&folder, &data).await;
+    let before = history.save("Before").await.unwrap();
+    fs::remove_file(folder.join("gone.txt")).unwrap();
+    fs::rename(folder.join("old.txt"), folder.join("moved.txt")).unwrap();
+
+    // The review names both sides of a rename, and a person undoes them together.
+    let review = history.review(&before.id).await.unwrap();
+    let moved = entry(&review, "moved.txt");
+    let only = vec![
+        "gone.txt".to_owned(),
+        "moved.txt".to_owned(),
+        moved["from"].as_str().unwrap().to_owned(),
+    ];
+    history.restore(&before.id, Some(&only)).await.unwrap();
+
+    assert_eq!(read(&folder, "gone.txt").unwrap(), b"bye\n");
+    assert_eq!(read(&folder, "old.txt").unwrap(), b"same words\n");
+    assert!(read(&folder, "moved.txt").is_none());
+    let after = history.review(&before.id).await.unwrap();
+    assert!(after["files"].as_array().unwrap().is_empty());
+}

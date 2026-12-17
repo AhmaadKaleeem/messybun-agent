@@ -67,6 +67,22 @@ pub(crate) async fn compare_checkpoint(
         .map_err(text)
 }
 
+/// The files that changed since the checkpoint, with the text on both sides.
+#[tauri::command]
+pub(crate) async fn review_changes(
+    app: AppHandle,
+    history: State<'_, History>,
+    project: String,
+    id: String,
+) -> Result<Value, String> {
+    let _one = history.0.lock().await;
+    checkpoints(&app, &project)
+        .await?
+        .review(&id)
+        .await
+        .map_err(text)
+}
+
 #[tauri::command]
 pub(crate) async fn restore_checkpoint(
     app: AppHandle,

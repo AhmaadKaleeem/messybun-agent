@@ -20,6 +20,8 @@ pub(crate) async fn run_task(
     on_step: Channel<String>,
     on_plan: Channel<Value>,
     on_ask: Channel<Value>,
+    // The restore point taken before the provider may change files.
+    on_saved: Channel<String>,
     approvals: State<'_, Approvals>,
 ) -> Result<String, String> {
     let (provider, home) = profile(&app, &provider, &account)?;
@@ -142,6 +144,11 @@ pub(crate) async fn run_task(
                 .map_err(std::io::Error::other)?
                 .save("Before a provider changes files")
                 .await?;
+            let _ = on_saved.send(saved.id.clone());
+            // Kept with the run, so its changes can be reviewed after a restart.
+            let _ = db
+                .lock()
+                .and_then(|store| store.set_restore(&id, &saved.id).map_err(text));
             before = Some(saved.id);
         }
         match provider {

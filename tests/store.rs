@@ -447,3 +447,19 @@ fn removing_an_account_drops_its_rules() {
         rules(0, "", &[], &[])
     );
 }
+
+#[test]
+fn the_restore_point_of_a_run_survives_a_restart() {
+    let path = database("restore-point");
+    let store = Store::open(&path).unwrap();
+    store.begin(&run("one", "a", true)).unwrap();
+    store.begin(&run("two", "b", false)).unwrap();
+    store.set_restore("one", "0001-abcd").unwrap();
+    drop(store);
+
+    let tasks = Store::open(&path).unwrap().tasks().unwrap();
+    let task = |id: &str| tasks.iter().find(|task| task["id"] == id).unwrap();
+    assert_eq!(task("one")["restore"], "0001-abcd");
+    // A run that never saved a restore point has none to show.
+    assert!(task("two").get("restore").is_none());
+}

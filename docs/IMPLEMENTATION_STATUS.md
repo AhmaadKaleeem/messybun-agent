@@ -43,7 +43,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M23 | Bounded incremental context, notes, file receipts, command exit results | Integration-tested | File revisions and test results in the packet, a list of what was left out. [Spec](modules/M23-context.md) |
 | M24 | Switch provider or account in one conversation | Live-qualified | 2026-12-17: Claude, Codex, Claude round trip passed (`live_continuity`). Switching between two accounts live not run. [Spec](modules/M24-handoffs.md) |
 | M25 | Project instructions, decision and open requirement lines | Integration-tested | A screen for confirmed decisions, their source and revision, outdated entries. [Spec](modules/M25a-memory.md) |
-| M16 | Save, compare, restore without touching the person's Git | Integration-tested | Restore edge cases qualified 2026-12-15. Inside the built app. Line by line differences. [Spec](modules/M16-checkpoints.md) |
+| M16 | Save, compare, restore without touching the person's Git | Integration-tested | Restore edge cases qualified 2026-12-15. Inside the built app. [Spec](modules/M16-checkpoints.md) |
 | M14 | Approval ledger, one decision per exact command | Integration-tested | [Spec](modules/M14-permissions.md) |
 | M14 | Sandbox boundary and Stop for a command | Live-qualified | 2026-12-15, `cargo test --locked --test live_commands -- --ignored`. Needs Codex's protected mode |
 | M14 | Commands box: type, review, run, stop | Fixture-tested | Use in the built app |
@@ -55,7 +55,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M05 | MCP server list, add and sign in | Integration-tested | List and add used in the built app. Sign in not tried |
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
 | M14 | Codex changes files in a trusted folder, asks by level | Live-qualified | 2026-12-17, `--test live_approvals`: at "asks when needed" Codex asks before a write outside the folder, at "never asks" it does not. The app asks for trust when a folder is added. Not built by decision: writes in an untrusted folder. [Note](modules/M14-provider-approvals.md) |
-| M15 | Proposed changes with Keep and Undo | Integration-tested | A live model producing the change format. Delete, rename, comments, review of native writes |
+| M15 | Proposed changes with Keep and Undo. Review of files an agent changed itself | Live-qualified | 2026-12-17. A real Claude Code turn deleted, renamed and created files in a trusted folder, and the review listed them and undid them (`tests/live_review.rs`). The panel ran in the built app with a seeded run. Not run from the question to the panel with a signed-in account, and not with Codex. Proposed changes cannot delete or rename. [Spec](modules/M15-review.md) |
 | M17 | Offline init, status, commit, history, differences, put a file back | Integration-tested | Use in the built app. Branches, stash, merge, tags, worktrees, revert, remotes, GitHub. [Spec](modules/M17-git.md) |
 | M12 | Attachments | Not built | |
 | M18 | Terminal and file explorer | Not built | |
