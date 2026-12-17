@@ -404,6 +404,16 @@ pub async fn connectors(executable: &Path, home: Option<&Path>) -> io::Result<Ve
         &[("mcpServerStatus/list", json!({}))],
     )
     .await?;
+    let urls = match run_text(
+        &mcp_command(executable, home, &["list", "--json"]),
+        "Codex MCP list",
+        Duration::from_secs(30),
+    )
+    .await
+    {
+        Ok(listing) => server_urls(&listing),
+        Err(_) => Default::default(),
+    };
     for server in servers[0]["data"].as_array().into_iter().flatten() {
         if let Some(name) = server["name"].as_str() {
             let state = if server["authStatus"] == "notLoggedIn" {
@@ -411,7 +421,8 @@ pub async fn connectors(executable: &Path, home: Option<&Path>) -> io::Result<Ve
             } else {
                 "Connected"
             };
-            items.push(json!({"id": name, "name": name, "about": "", "state": state, "url": "", "kind": "server"}));
+            let url = urls.get(name).map_or("", String::as_str);
+            items.push(json!({"id": name, "name": name, "about": "", "state": state, "url": url, "kind": "server"}));
         }
     }
     Ok(items)
@@ -541,6 +552,19 @@ fn mcp_command(executable: &Path, home: Option<&Path>, args: &[&str]) -> Spec {
         Some(home) => spec.env("CODEX_HOME", home),
         None => spec,
     }
+}
+
+/// The web address of each server that has one, by name. Servers that run a local program have none.
+pub fn server_urls(listing: &str) -> std::collections::HashMap<String, String> {
+    let list: Vec<Value> = serde_json::from_str(listing).unwrap_or_default();
+    list.iter()
+        .filter_map(|server| {
+            let url = server["transport"]["url"].as_str()?;
+            let name = server["name"].as_str()?;
+            (url.starts_with("https://") && !url.contains(['?', '@', '#']))
+                .then(|| (name.to_owned(), url.to_owned()))
+        })
+        .collect()
 }
 
 /// Adds a web server to the person's own Codex.

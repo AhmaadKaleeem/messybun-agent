@@ -184,7 +184,9 @@ pub async fn mcp_servers(
 /// Servers that the person added themselves come with them, marked as servers.
 pub async fn connectors(executable: &Path, home: Option<&Path>) -> io::Result<Vec<Value>> {
     let listed = mcp_servers(executable, home, &std::env::temp_dir()).await?;
-    Ok(connector_items(&listed))
+    let mut items = connector_items(&listed);
+    crate::directory::add_popular(&mut items);
+    Ok(items)
 }
 
 pub fn connector_items(listed: &[Value]) -> Vec<Value> {
@@ -199,7 +201,7 @@ pub fn connector_items(listed: &[Value]) -> Vec<Value> {
             };
             Some(match full.strip_prefix("claude.ai ") {
                 Some(name) => json!({"id": name, "name": name, "about": "", "state": state, "url": "", "kind": "connector"}),
-                None => json!({"id": full, "name": full, "about": "", "state": state, "url": "", "kind": "server"}),
+                None => json!({"id": full, "name": full, "about": "", "state": state, "url": server["url"], "kind": "server"}),
             })
         })
         .collect()
@@ -716,11 +718,15 @@ pub fn mcp_states(listing: &str) -> Vec<Value> {
         .lines()
         .filter_map(|line| {
             let (server, state) = line.rsplit_once(" - ")?;
-            let (name, _) = server.split_once(": ")?;
+            let (name, target) = server.split_once(": ")?;
             let state = state.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
             // A failure carries the server's whole reply after a dash. The state is enough.
             let state = state.split(" \u{2014} ").next().unwrap_or(state);
-            Some(json!({"name": name.trim(), "state": state.trim()}))
+            // Only a plain address is kept. One with a key in it could leak or fail when copied.
+            let url = target
+                .split_whitespace()
+                .find(|word| word.starts_with("https://") && !word.contains(['?', '@', '#']));
+            Some(json!({"name": name.trim(), "state": state.trim(), "url": url.unwrap_or("")}))
         })
         .collect()
 }

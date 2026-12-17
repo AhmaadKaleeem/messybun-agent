@@ -254,3 +254,31 @@ fn the_context_list_puts_the_biggest_use_first_and_free_space_last() {
     assert!(claude::set_autocompact(50_000).is_err());
     assert!(claude::set_autocompact(0).is_ok());
 }
+
+#[test]
+fn popular_connectors_fill_in_what_an_account_lacks_and_servers_keep_their_address() {
+    use serde_json::json;
+    let listed = claude::mcp_states(
+        "claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - \u{2713} Connected\nrea: https://example.com/mcp (HTTP) - \u{2713} Connected\n",
+    );
+    let mut items = claude::connector_items(&listed);
+    messy_bun::directory::add_popular(&mut items);
+    let gmail: Vec<_> = items.iter().filter(|i| i["name"] == "Gmail").collect();
+    assert_eq!(gmail.len(), 1, "a connected connector is not listed twice");
+    assert_eq!(gmail[0]["state"], "Connected");
+    let slack = items.iter().find(|i| i["name"] == "Slack").unwrap();
+    assert_eq!(slack["state"], "Not connected");
+    assert!(
+        slack["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://claude.ai/plugins/id/plugin_")
+    );
+    let rea = items.iter().find(|i| i["name"] == "rea").unwrap();
+    assert_eq!(rea["url"], json!("https://example.com/mcp"));
+    let codex = messy_bun::codex::server_urls(
+        r#"[{"name":"a","transport":{"type":"streamable_http","url":"https://a.test/mcp"}},{"name":"b","transport":{"type":"stdio","command":"uvx"}}]"#,
+    );
+    assert_eq!(codex.len(), 1);
+    assert_eq!(codex["a"], "https://a.test/mcp");
+}

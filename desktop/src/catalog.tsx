@@ -37,6 +37,7 @@ export function Catalog({ accounts, all, folder }: { accounts: Record<Provider, 
       .then((items) => setApps((all) => ({ ...all, [next]: items })))
       .catch((reason) => setError(String(reason)));
   }
+  const [copied, setCopied] = useState("");
   const providerPage = provider === "claude" ? "https://claude.ai/customize/connectors" : "https://chatgpt.com/apps";
   function open(url: string) {
     void invoke("open_connector", { url }).catch((reason) => setError(String(reason)));
@@ -58,6 +59,17 @@ export function Catalog({ accounts, all, folder }: { accounts: Record<Provider, 
     try {
       await invoke("server_add", { provider, account: acct[provider], name: one.name, url: one.url });
       load(provider);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    setBusy("");
+  }
+  async function copyServer(app: Connector, to: { provider: Provider; name: string; label: string }) {
+    setBusy(app.id);
+    setError("");
+    try {
+      await invoke("server_add", { provider: to.provider, account: to.name, name: app.id, url: app.url });
+      setCopied(`${app.id} to ${to.label}`);
     } catch (reason) {
       setError(String(reason));
     }
@@ -170,7 +182,12 @@ export function Catalog({ accounts, all, folder }: { accounts: Record<Provider, 
                             {provider === "claude" && kind === "connector" && app.state === "Connected" && <button type="button" className="quiet-btn" aria-label={`Unlink ${app.name} on claude.ai`} onClick={() => open(providerPage)}>Unlink</button>}
                             {provider === "codex" && kind === "connector" && app.state === "Connected" && <button type="button" className="btn" disabled={busy === app.id} aria-label={`Turn off ${app.name}`} onClick={() => void act(app, "off")}>Turn off</button>}
                             {provider === "codex" && kind === "connector" && app.state === "Turned off" && <button type="button" className="btn" disabled={busy === app.id} aria-label={`Turn on ${app.name}`} onClick={() => void act(app, "on")}>Turn on</button>}
-                            {provider === "codex" && kind === "connector" && app.state === "Not connected" && <button type="button" className="btn" aria-label={`Connect ${app.name}`} onClick={() => open(app.url || providerPage)}>Connect</button>}
+                            {kind === "connector" && app.state === "Not connected" && <button type="button" className="btn" aria-label={`Connect ${app.name}`} onClick={() => open(app.url || providerPage)}>Connect</button>}
+                            {kind === "server" && app.url && all.filter((who) => !(who.provider === provider && who.name === acct[provider])).slice(0, 3).map((who) => (
+                              <button key={`${who.provider}/${who.name}`} type="button" className="quiet-btn" disabled={busy === app.id} aria-label={`Add ${app.name} to ${who.label}`} onClick={() => void copyServer(app, who)}>
+                                {copied === `${app.id} to ${who.label}` ? "Added" : `Add to ${who.label}`}
+                              </button>
+                            ))}
                             {kind === "server" && (asked === `remove ${app.id}` ? (
                               <>
                                 <button type="button" className="quiet-btn" onClick={() => setAsked("")}>Cancel</button>
