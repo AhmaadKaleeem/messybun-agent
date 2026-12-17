@@ -1,47 +1,83 @@
 # Messy Bun Agent
 
-Messy Bun Agent is a Windows desktop app. It puts Codex and Claude Code in one workspace.
+**Your agents. One workspace.**
 
-You choose the folder, the service, the account, the model and the effort. You keep one chat across services. Nothing in your files changes until you say yes. Google Antigravity is planned.
+Messy Bun is a Windows desktop app for developers who use Codex and Claude Code. Both agents run in one window, with your own accounts, in the folders you choose. When one account runs out, you carry on in the same chat with another.
 
-**This is early work. It is not a release. There is no installer yet.**
+> Early work. There is no installer and no release yet. You run it from source.
 
-## What works today
+## Why it exists
 
-| Feature | Status |
-|---|---|
-| Ask Claude Code or Codex about a folder. Watch the answer arrive. Stop it at any time. | Works with real accounts |
-| Folders as environments. Each folder has its own chats, instructions and history. Remove a folder from the list, or delete what the app saved for it. | Tested with sample data |
-| Keep or undo each suggested change | Tested with sample data |
-| Version history with compare and restore | Tested on real folders |
-| Local Git. Save your work, see the history, put a file back. | Tested on real folders. Not tried in the app window. |
-| More than one account for each service | Tested with sample data |
-| Find Codex, Claude Code and Git on this computer. Show their versions. | Tested on a real computer |
-| Sign in from the app | The sign-in start is tested on a real computer. A full sign-in is not tried. |
-| Install button for a missing tool | Built. Not run to the end. |
-| Usage limits and model list | Claude Code works on a real account. The Codex model list works. Codex limits are tested with sample data. |
-| Switch between Claude Code and Codex in one chat | Not fully tested |
-| Run a command that you type, after you approve it, in a protected area | Built and tested. Not tried in the app window. Codex must have its protected mode set up. |
-| Let Claude Code change files, with a saved point first | Tested with a real account. Not tried in the app window. |
-| Direct edits by Codex, terminal, attachments, remote access | Not built |
+You pay for more than one AI coding tool, and often for more than one account. Each tool keeps its own history, its own limits and its own settings. Switching means copying context by hand and losing the thread.
 
-## What you need
+Messy Bun keeps the thread. The agents stay native, so Codex is still Codex and Claude Code is still Claude Code. Messy Bun sits above them and keeps your chats, folders and accounts in order.
 
-- Windows 11
-- Git
-- [Claude Code](https://code.claude.com/docs), [Codex](https://developers.openai.com/codex/cli), or both. Sign in with your own account.
+## What you can do
+
+- **Ask either agent about a folder.** Watch the answer arrive, see the steps it takes, and stop it at any time.
+- **Switch provider or account in the middle of a chat.** Messy Bun sends the next agent the recent turns of the chat, and a short summary for long chats. Claude Code, then Codex, then Claude Code again has worked on real accounts.
+- **Use several accounts per provider.** Each keeps its own sign-in, limits and connectors. The Accounts page shows plan, models and usage windows.
+- **Keep every folder as its own environment.** Each folder has its own chats, instructions and history, stored on your computer.
+- **Decide what an agent may change.** A folder starts read-only, and agents only suggest changes. Trust a folder and pick how often the agent asks: for every action, when needed, or never. Messy Bun saves a restore point before an agent changes files.
+- **Review and undo.** Keep or reject each suggested change, compare versions line by line, and put a file back. Local Git is built in for saving work and reading history.
+- **See what fills the context.** A meter shows what the provider holds, split by part. Compact it from the app. Messy Bun also keeps its own count and a short summary of long chats.
+- **Manage plugins and connectors.** Plugins are listed with what each one adds to every chat, and you can turn off or uninstall them. Connectors are listed per account. If another account of the same provider has a connector, the row says so.
+
+## Get started
+
+You need Windows 11, Git, and Codex, Claude Code or both. Messy Bun finds them on your computer.
+
+1. Build and start the app (see below).
+2. Open **Accounts** and sign in. The sign-in happens on the provider's own page.
+3. Choose **Add folder**. Messy Bun asks if you trust it. Cancel keeps it read-only.
+4. Pick a provider, account, model and effort, then ask your question.
 
 ## Safety
 
-- You sign in on the provider's own page. Messy Bun never sees or stores your password.
-- Codex and Claude Code only read your files. A suggested change is written after you press Keep. The app saves a restore point first.
-- Claude Code can change files by itself. This is off until you turn it on. It stays inside the folder. It cannot run programs. It cannot use files that can hold secrets. It cannot restore files that Git ignores.
-- If Claude Code uses a paid API key, the Accounts page tells you. You then pay for each use. Codex needs your own subscription.
-- The read only limit uses the rules of each tool. It was not tested against hostile instructions.
-- A command that you approve can change files in your project folder and in temporary folders. It cannot use the internet. It can read other files on your computer.
-- Deleting a folder from the app removes only what the app saved. It never touches your files.
-- The app pushes and publishes nothing for you.
+- Sign-in stays with Codex and Claude Code. Messy Bun never sees or stores your password.
+- A copied server address never carries a token, and connector sign-ins stay with their provider.
+- A folder you have not trusted is read-only for both agents.
+- In a trusted folder, an agent asks according to the level you chose. A checkpoint comes first.
+- A command you type runs only after you approve it, in a protected area with no internet.
+- Deleting a folder in the app removes only what the app saved. Your files stay.
+- Messy Bun pushes and publishes nothing for you.
 
-## Reused code
+Know the limits. Codex's own sandbox allows writes to files such as `.env` and `.vscode` inside a trusted folder, so trust only folders you know. Checkpoints skip files your Git ignores and files over 10 MB. Read-only mode uses each tool's own rules and has not been tested against hostile instructions.
 
-[THIRD_PARTY.md](THIRD_PARTY.md) lists code and assets that come from other projects.
+## Where it stands
+
+| Works with real accounts | Built, tested on samples | Not built yet |
+|---|---|---|
+| Questions, streaming and stop for both agents. Resume. Switching between Claude Code and Codex. Approvals and trust levels. Usage windows. Plugin and connector lists. | Several accounts per provider, change review, checkpoints, local Git screens, the Messy Bun summary. | Terminal and file explorer, attachments, Antigravity, several agents on one task, remote access, installer. |
+
+Detail for every module is in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+
+## Build from source
+
+You need Rust, Node.js and Git.
+
+```powershell
+cd desktop
+npm install
+npm run build
+cd src-tauri
+cargo build --release --features tauri/custom-protocol
+```
+
+The program is `desktop/src-tauri/target/release/messy-bun-desktop.exe`. Run the core tests from the repository root.
+
+```powershell
+cargo test --locked
+```
+
+Tests that use a real account are marked `ignored`. Run them with `-- --ignored` and your own sign-in.
+
+## Learn more
+
+- [PRODUCT.md](PRODUCT.md) and [docs/PRD.md](docs/PRD.md) say what Messy Bun is for.
+- [docs/MODULES.md](docs/MODULES.md) lists the modules and their order.
+- [DESIGN.md](DESIGN.md) is the interface contract.
+- [ENGINEERING.md](ENGINEERING.md) has the rules for code and security.
+- [THIRD_PARTY.md](THIRD_PARTY.md) lists reused code.
+
+No licence is chosen yet.
