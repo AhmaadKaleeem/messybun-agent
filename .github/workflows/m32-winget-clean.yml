@@ -17,3 +17,6 @@ jobs:
       - name: Install and verify Codex and Claude Code
         shell: pwsh
         run: ./tests/m32-winget-clean.ps1
+      - name: Discover the newly installed tools in Rust
+        shell: pwsh
+        run: cargo test --locked --test discovery installed_tools_report_their_versions -- --ignored --nocapture
