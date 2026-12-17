@@ -74,6 +74,25 @@ const CONTROL_ARGS: &[&str] = &[
     "--no-session-persistence",
 ];
 
+static AUTOCOMPACT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The size at which Claude Code compacts a chat by itself. 0 means its own choice. Claude
+/// Code accepts 100000 or more.
+pub fn set_autocompact(tokens: u32) -> io::Result<()> {
+    if tokens != 0 && !(100_000..=2_000_000).contains(&tokens) {
+        return Err(io::Error::other("Use 0, or 100000 tokens or more."));
+    }
+    AUTOCOMPACT.store(tokens, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+fn with_autocompact(spec: Spec) -> Spec {
+    match AUTOCOMPACT.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => spec,
+        tokens => spec.args(["--autocompact", &tokens.to_string()]),
+    }
+}
+
 fn spec(executable: &Path, home: Option<&Path>, cwd: &Path) -> Spec {
     let spec = Spec::new(executable, cwd);
     match home {
@@ -207,6 +226,7 @@ pub async fn context_usage(
         "stream-json",
         "--verbose",
     ]);
+    let start_spec = with_autocompact(start_spec);
     let mut run = start(&start_spec)?;
     let mut input = run.stdin()?;
     let mut lines = run.stdout()?.take(8 * 1024 * 1024).lines();
@@ -242,6 +262,12 @@ pub fn context_summary(reply: &Value) -> Value {
         .filter(|c| c["isDeferred"] != true && c["tokens"].as_u64().unwrap_or(0) > 0)
         .map(|c| json!({"name": c["name"], "tokens": c["tokens"], "kind": c["kind"]}))
         .collect();
+    // Largest first, so the list shows what uses the most. Free space and the buffer go last.
+    let mut categories = categories;
+    categories.sort_by_key(|c| {
+        let last = matches!(c["kind"].as_str(), Some("free" | "buffer"));
+        (last, std::cmp::Reverse(c["tokens"].as_u64().unwrap_or(0)))
+    });
     json!({"used": reply["totalTokens"], "max": reply["maxTokens"],
         "percent": reply["percentage"], "categories": categories})
 }
@@ -822,6 +848,7 @@ pub async fn inspect(
     if let Some(session) = &options.resume {
         spec = spec.args(["--resume", session]);
     }
+    let spec = with_autocompact(spec);
     let mut run = start(&spec)?;
     let mut input = run.stdin()?;
     let output = run.stdout()?;

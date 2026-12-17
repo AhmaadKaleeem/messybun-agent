@@ -400,3 +400,6 @@ dialog.instructions input[aria-label="Find a plugin"] { width: 100%; }
 .group { margin: 1rem 0 .25rem; font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #8b8b95); }
 .ctx { white-space: nowrap; }
 dialog progress { width: 100%; height: .5rem; margin: .25rem 0 .75rem; }
+.ctx-bar { display: flex; height: .6rem; border-radius: .3rem; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: .25rem 0 .75rem; }
+.ctx-bar span { background: var(--accent, #6d8cff); }
+.ctx-limit { display: flex; gap: .5rem; align-items: center; margin-bottom: .5rem; }

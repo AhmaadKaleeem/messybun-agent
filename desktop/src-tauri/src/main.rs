@@ -280,6 +280,12 @@ async fn context_usage(
     }
 }
 
+/// The size at which Claude Code compacts a chat by itself. 0 is its own choice.
+#[tauri::command]
+fn set_autocompact(tokens: u32) -> Result<(), String> {
+    claude::set_autocompact(tokens).map_err(text)
+}
+
 /// Compacts the open chat's native session. It uses the account's tokens once.
 #[tauri::command]
 async fn compact_chat(
@@ -1439,6 +1445,7 @@ fn main() {
             find_servers,
             context_usage,
             compact_chat,
+            set_autocompact,
             server_add,
             server_remove,
             connector_sign_in,

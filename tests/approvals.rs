@@ -232,3 +232,25 @@ fn registry_results_keep_plain_web_servers_only() {
     assert_eq!(found[0]["about"], "Read mail");
     assert_eq!(messy_bun::registry::local_name("io.x/Mail Box"), "Mail-Box");
 }
+
+#[test]
+fn the_context_list_puts_the_biggest_use_first_and_free_space_last() {
+    use serde_json::json;
+    let summary = claude::context_summary(
+        &json!({"totalTokens": 30, "maxTokens": 100, "percentage": 30,
+        "categories": [
+            {"name": "Free space", "tokens": 70, "kind": "free"},
+            {"name": "Skills", "tokens": 5, "kind": "used"},
+            {"name": "Messages", "tokens": 25, "kind": "used"},
+            {"name": "Deferred", "tokens": 99, "kind": "deferred", "isDeferred": true}]}),
+    );
+    let names: Vec<_> = summary["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Messages", "Skills", "Free space"]);
+    assert!(claude::set_autocompact(50_000).is_err());
+    assert!(claude::set_autocompact(0).is_ok());
+}

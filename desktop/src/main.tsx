@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createRoot } from "react-dom/client";
 import { Catalog } from "./catalog";
-import { ContextMeter } from "./context";
+import { ContextMeter, LIMIT_KEY } from "./context";
 import { Setup } from "./setup";
 import { diff, DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible, type Edit } from "./edits";
 import {
@@ -509,6 +509,10 @@ function Workspace() {
   const [tasks, setTasks] = useState<Task[]>([]); // newest first
   const [chat, setChat] = useState<string | null>(null);
   const [view, setView] = useState<"chat" | "accounts">("chat");
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(LIMIT_KEY));
+    if (saved) void invoke("set_autocompact", { tokens: saved }).catch(() => {});
+  }, []);
   const [accounts, setAccounts] = useState<Account[]>(FALLBACK_ACCOUNTS);
   const [accountsError, setAccountsError] = useState("");
   const [codexModels, setCodexModels] = useState<Record<string, Model[]>>({});
