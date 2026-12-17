@@ -116,3 +116,8 @@ The app shows what Codex writes, as written. Lines that hold a secret are remove
 | File change | Asks as a tool call | Asks with the diff, deny holds |
 
 The built app was driven on Windows with Claude Code: trust, server list, Allow, Always allow, saved rule, Remove and Deny. With Codex: Setup lists, folder hook, approval card and Allow once.
+
+## Codex direct edits in an untrusted folder (decided 2026-12-17)
+Not built, by the owner's decision. Only a trusted folder lets a provider change files. The app asks "Do you trust this folder?" when the person adds it. Cancel keeps the folder read only.
+
+A live test the same day showed why. Codex's `workspace-write` sandbox refused the outside folder, a junction, `.git` and `.codex`. It allowed writes to `.vscode`, `.husky`, `.env` and `.pem` files. A trusted folder accepts this, because the person chose to trust it, and Codex behaves the same in its own app.

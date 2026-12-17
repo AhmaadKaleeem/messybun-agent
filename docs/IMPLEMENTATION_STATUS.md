@@ -54,7 +54,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M05 | Live steps and task list | Live-qualified | 2026-12-17, built app. Codex task list not tried |
 | M05 | MCP server list, add and sign in | Integration-tested | List and add used in the built app. Sign in not tried |
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
-| M14 | Codex changes files itself | Not built |  |
+| M14 | Codex changes files in a trusted folder, asks by level | Live-qualified | 2026-12-17, `--test live_approvals`: at "asks when needed" Codex asks before a write outside the folder, at "never asks" it does not. The app asks for trust when a folder is added. Not built by decision: writes in an untrusted folder. [Note](modules/M14-provider-approvals.md) |
 | M15 | Proposed changes with Keep and Undo | Integration-tested | A live model producing the change format. Delete, rename, comments, review of native writes |
 | M17 | Offline init, status, commit, history, differences, put a file back | Integration-tested | Use in the built app. Branches, stash, merge, tags, worktrees, revert, remotes, GitHub. [Spec](modules/M17-git.md) |
 | M12 | Attachments | Not built | |
