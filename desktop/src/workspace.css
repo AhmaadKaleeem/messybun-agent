@@ -378,10 +378,7 @@ dialog.instructions h3 { font-weight: 600; }
 .loaded details { padding-left: 16px; }
 .loaded input { width: 100%; }
 .loaded .servers li { min-height: 40px; }
-.catalog-pick { justify-content: flex-start; }
-.catalog-pick [aria-pressed="true"] { border-color: var(--focus); }
-dialog.instructions input[aria-label="Find a plugin"] { width: 100%; }
-.pair { display: flex; gap: 8px; flex: none; }
+.pair { display: flex; align-items: center; gap: 8px; flex: none; }
 .plan, .steps ol { list-style: none; padding-left: 0; }
 .plan { margin: 0 0 10px; font-size: 14px; }
 .plan li, .steps li { position: relative; padding: 2px 0 2px 24px; }
@@ -397,9 +394,31 @@ dialog.instructions input[aria-label="Find a plugin"] { width: 100%; }
 .steps li.note-line::before { content: none; }
 .steps li.note-line p { margin: 4px 0; }
 .said { font-family: var(--serif); }
-.group { margin: 1rem 0 .25rem; font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #8b8b95); }
 .ctx { white-space: nowrap; }
 dialog progress { width: 100%; height: .5rem; margin: .25rem 0 .75rem; }
 .ctx-bar { display: flex; height: .6rem; border-radius: .3rem; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: .25rem 0 .75rem; }
 .ctx-bar span { background: var(--accent, #6d8cff); }
 .ctx-limit { display: flex; gap: .5rem; align-items: center; margin-bottom: .5rem; }
+
+/* Plugins and Connectors */
+dialog.manage { width: min(44rem, calc(100vw - 2rem)); }
+dialog.manage .body { gap: 18px; }
+dialog.manage h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+dialog.manage section { display: grid; gap: 2px; }
+dialog.manage input[aria-label^="Find"] { width: 100%; }
+.muted { color: var(--muted); font-weight: 400; }
+.what { display: grid; gap: 1px; min-width: 0; }
+.what small { margin: 0; line-height: 1.45; }
+.what .mutual { color: var(--wait); }
+.manage .servers li { min-height: 52px; }
+.servers.accounts li { padding: 0; }
+.servers.accounts .pick { flex: 1; min-height: 52px; padding-inline: 2px; border-radius: 6px; font-size: 15px; }
+.servers.accounts .pick:hover { background: var(--raise); }
+.back { padding-inline: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.choices button { min-height: 32px; padding: 0; border-radius: 0; color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 5px; }
+.choices button:hover { color: var(--text); }
+.choices button[aria-pressed="true"] { color: var(--text); font-weight: 600; text-decoration-color: var(--focus); text-decoration-thickness: 2px; }
+.choices .muted { margin-left: 4px; }
+.group { margin: 1rem 0 .25rem; font-size: 14px; font-weight: 600; }
+.manage .x { position: sticky; top: -24px; z-index: 1; justify-self: end; margin-bottom: -18px; background: var(--panel); }

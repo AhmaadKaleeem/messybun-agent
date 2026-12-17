@@ -1,7 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { Catalog } from "./catalog";
+import { Connectors } from "./connectors";
+import { Plugins } from "./plugins";
+import { preloadConnectors } from "./connector-store";
 import { ContextMeter, LIMIT_KEY } from "./context";
 import { Setup } from "./setup";
 import { DIRECT_RULES, EDIT_RULES, TRUSTED_RULES, parse, visible } from "./edits";
@@ -68,6 +70,7 @@ function Workspace() {
   });
   useEffect(() => localStorage.setItem("messy-bun.account-names", JSON.stringify(names)), [names]);
   const nameOf = (provider: Provider, account: string) => names[`${provider}/${account}`] || accountLabel(account);
+  const people = accounts.map((a) => ({ provider: a.provider, name: a.name, label: nameOf(a.provider, a.name) }));
   // null means the CLI could not say.
   const [overviews, setOverviews] = useState<Record<string, Overview | null>>({});
   const asking = useRef(new Set<string>());
@@ -124,6 +127,7 @@ function Workspace() {
   }
 
   useEffect(() => { void refreshAccounts(); }, []);
+  useEffect(() => { void preloadConnectors(accounts); }, [accounts]);
   const refreshProjects = () => invoke<Project[]>("list_projects").then(setProjects);
   useEffect(() => { void refreshProjects().catch(() => undefined); }, []);
   const unsaved = () => setSaved(false);
@@ -611,9 +615,9 @@ function Workspace() {
       <nav aria-label="Chats">
         <button type="button" className="item new" onClick={newChat}>New chat<kbd>Ctrl N</kbd></button>
         <button type="button" className="item" onClick={() => void chooseFolder()}>Add folder</button>
-        <Catalog accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }}
-          all={accounts.map((a) => ({ provider: a.provider, name: a.name, label: nameOf(a.provider, a.name) }))}
+        <Plugins all={people} current={{ provider: account.provider, name: account.name, label: nameOf(account.provider, account.name) }}
           folder={folder && trusted ? folder : undefined} />
+        <Connectors all={people} />
         <label className="search">
           <input ref={searchRef} type="search" aria-label="Search chats (Ctrl+K)" placeholder="Search chats" value={search}
             onChange={(event) => setSearch(event.target.value)} />
