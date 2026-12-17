@@ -1,6 +1,8 @@
-# Messy Bun Agent
+<p align="center"><img src="desktop/public/mark.png" alt="Messy Bun logo" width="128" height="128"></p>
 
-**Your agents. One workspace.**
+<h1 align="center">Messy Bun Agent</h1>
+
+<p align="center"><b>Your agents. One workspace.</b></p>
 
 Messy Bun Agent is a Windows desktop app that runs several Claude Code accounts and several Codex accounts side by side in one window. Each account keeps its own sign-in, limits, plugins and connectors. You can switch account or provider in the middle of a chat and carry on.
 
