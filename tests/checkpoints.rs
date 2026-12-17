@@ -387,7 +387,7 @@ async fn a_review_shows_what_changed_with_the_text_on_both_sides() {
     fs::write(folder.join("new.txt"), "fresh\n").unwrap();
     fs::rename(folder.join("old.txt"), folder.join("moved.txt")).unwrap();
 
-    let review = history.review(&before.id).await.unwrap();
+    let review = history.review(&before.id, None).await.unwrap();
     assert_eq!(review["files"].as_array().unwrap().len(), 4);
     assert_eq!(review["more"], 0);
 
@@ -413,12 +413,31 @@ async fn a_review_shows_what_changed_with_the_text_on_both_sides() {
 }
 
 #[tokio::test]
+async fn a_review_up_to_a_later_checkpoint_leaves_out_what_came_after() {
+    let (folder, data) = places("review-until");
+    fs::write(folder.join("a.txt"), "one\n").unwrap();
+    let history = open(&folder, &data).await;
+    let before = history.save("Before").await.unwrap();
+    fs::write(folder.join("a.txt"), "two\n").unwrap();
+    let ended = history.save("After the first run").await.unwrap();
+    // A later run changes the same file again and adds another.
+    fs::write(folder.join("a.txt"), "three\n").unwrap();
+    fs::write(folder.join("b.txt"), "later\n").unwrap();
+
+    let review = history.review(&before.id, Some(&ended.id)).await.unwrap();
+    assert_eq!(review["files"].as_array().unwrap().len(), 1);
+    assert_eq!(entry(&review, "a.txt")["after"], "two\n");
+    let now = history.review(&before.id, None).await.unwrap();
+    assert_eq!(now["files"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_review_of_an_untouched_folder_is_empty() {
     let (folder, data) = places("review-empty");
     fs::write(folder.join("a.txt"), "one\n").unwrap();
     let history = open(&folder, &data).await;
     let before = history.save("Before").await.unwrap();
-    let review = history.review(&before.id).await.unwrap();
+    let review = history.review(&before.id, None).await.unwrap();
     assert!(review["files"].as_array().unwrap().is_empty());
 }
 
@@ -431,7 +450,7 @@ async fn a_review_leaves_out_the_text_of_binary_and_large_files() {
     fs::write(folder.join("image.bin"), [1u8, 159, 146, 150]).unwrap();
     fs::write(folder.join("big.txt"), "x".repeat(300 * 1024)).unwrap();
 
-    let review = history.review(&before.id).await.unwrap();
+    let review = history.review(&before.id, None).await.unwrap();
     for name in ["image.bin", "big.txt"] {
         let file = entry(&review, name);
         assert_eq!(file["text"], false, "{name}");
@@ -455,7 +474,7 @@ async fn undoing_a_delete_and_a_rename_puts_the_files_back() {
     fs::rename(folder.join("old.txt"), folder.join("moved.txt")).unwrap();
 
     // The review names both sides of a rename, and a person undoes them together.
-    let review = history.review(&before.id).await.unwrap();
+    let review = history.review(&before.id, None).await.unwrap();
     let moved = entry(&review, "moved.txt");
     let only = vec![
         "gone.txt".to_owned(),
@@ -467,6 +486,6 @@ async fn undoing_a_delete_and_a_rename_puts_the_files_back() {
     assert_eq!(read(&folder, "gone.txt").unwrap(), b"bye\n");
     assert_eq!(read(&folder, "old.txt").unwrap(), b"same words\n");
     assert!(read(&folder, "moved.txt").is_none());
-    let after = history.review(&before.id).await.unwrap();
+    let after = history.review(&before.id, None).await.unwrap();
     assert!(after["files"].as_array().unwrap().is_empty());
 }

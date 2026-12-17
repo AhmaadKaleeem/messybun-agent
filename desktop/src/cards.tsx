@@ -134,7 +134,7 @@ export function ChangeCard({ review, position, busy, error, onKeep, onReject, on
       <button type="button" className="quiet-btn ask" onClick={onAskAgain}>Ask again</button>
     </>
   );
-  const extra = <>{!edit.old && <span className="quiet">new file</span>}{position && <span className="quiet">{position}</span>}</>;
+  const extra = <>{!edit.old && !edit.op && <span className="quiet">new file</span>}{position && <span className="quiet">{position}</span>}</>;
   const added = count("add"), removed = count("del");
   return (
     <article className={decision ? "change done" : "change"} data-key={key} tabIndex={-1} aria-label={`Change to ${file}`}>
@@ -151,10 +151,12 @@ export function ChangeCard({ review, position, busy, error, onKeep, onReject, on
         </>
       ) : (
         <>
-          <header><b>{file}</b>{extra}<span className="counts">{added} {added === 1 ? "line" : "lines"} added, {removed} removed</span></header>
-          <pre className="diff">{lines.map((line, i) => (
+          <header><b>{file}</b>{extra}{!edit.op && <span className="counts">{added} {added === 1 ? "line" : "lines"} added, {removed} removed</span>}</header>
+          {edit.op === "delete" && <p>This file will be deleted. Undo brings it back.</p>}
+          {edit.op === "rename" && <p>This file will be renamed to <b>{visible(edit.to ?? "")}</b>. Undo moves it back.</p>}
+          {!edit.op && <pre className="diff">{lines.map((line, i) => (
             <span key={i} className={line.kind}><i>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</i>{visible(line.text)}{"\n"}</span>
-          ))}</pre>
+          ))}</pre>}
           <div className="decide">
             <p className="wait">Waiting for you</p>
             <button type="button" className="btn primary keep" disabled={!!busy} onKeyDown={noRepeat} onClick={onKeep}>

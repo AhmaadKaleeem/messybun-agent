@@ -7,7 +7,10 @@ pub(crate) async fn repo(project: &str) -> Result<Repo, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_status(history: State<'_, History>, project: String) -> Result<Value, String> {
+pub(crate) async fn git_status(
+    history: State<'_, History>,
+    project: String,
+) -> Result<Value, String> {
     let _one = history.0.lock().await;
     repo(&project).await?.status().await.map_err(text)
 }
@@ -34,7 +37,10 @@ pub(crate) async fn git_commit(
 }
 
 #[tauri::command]
-pub(crate) async fn git_log(history: State<'_, History>, project: String) -> Result<Vec<Value>, String> {
+pub(crate) async fn git_log(
+    history: State<'_, History>,
+    project: String,
+) -> Result<Vec<Value>, String> {
     let _one = history.0.lock().await;
     repo(&project).await?.log().await.map_err(text)
 }
@@ -96,9 +102,15 @@ pub(crate) async fn apply_change(
     index: usize,
     project: String,
     file: String,
-    old: String,
-    new: String,
+    // What the person approved: `old` and `new` for a text change, or `op` (`delete`, `rename`) and `to`.
+    change: Value,
 ) -> Result<Value, String> {
+    let field = |name: &str| change[name].as_str().map(str::to_owned);
+    let (old, new) = (
+        field("old").unwrap_or_default(),
+        field("new").unwrap_or_default(),
+    );
+    let (op, to) = (field("op"), field("to"));
     let history = app.state::<History>();
     let _one = history.0.lock().await;
     let db = app.state::<Db>();
@@ -118,9 +130,29 @@ pub(crate) async fn apply_change(
     if store.file_review(&run, index).map_err(text)?.is_some() {
         return Err("This change already has a review decision.".to_owned());
     }
-    let done = edits::apply(Path::new(&project), &file, &old, &new).map_err(text)?;
-    let decision =
-        serde_json::json!({"kept":true,"file":file,"before":done.before,"after":done.after});
+    let folder = Path::new(&project);
+    let (done, decision) = match (op.as_deref(), to.as_deref()) {
+        (Some("delete"), _) => {
+            let done = edits::remove(folder, &file).map_err(text)?;
+            let decision = serde_json::json!({"kept":true,"op":"delete","file":file,"before":done.before,"after":done.after});
+            (done, decision)
+        }
+        (Some("rename"), Some(to)) => {
+            edits::rename(folder, &file, to).map_err(text)?;
+            let done = edits::Applied {
+                before: None,
+                after: String::new(),
+            };
+            let decision = serde_json::json!({"kept":true,"op":"rename","file":file,"to":to,"before":null,"after":""});
+            (done, decision)
+        }
+        (Some(_), _) => return Err("Unknown change.".to_owned()),
+        (None, _) => {
+            let done = edits::apply(folder, &file, &old, &new).map_err(text)?;
+            let decision = serde_json::json!({"kept":true,"file":file,"before":done.before,"after":done.after});
+            (done, decision)
+        }
+    };
     let recorded = store
         .finish_file_review(
             &run,
@@ -155,15 +187,31 @@ pub(crate) async fn undo_change(
     if decision["file"].as_str().is_some_and(|saved| saved != file) {
         return Err("This Undo record belongs to another file.".to_owned());
     }
-    let after = decision["after"]
-        .as_str()
-        .ok_or("This Undo record has no saved file contents.")?;
-    edits::revert(
-        Path::new(&project),
-        &file,
-        decision["before"].as_str(),
-        after,
-    )
+    let folder = Path::new(&project);
+    match decision["op"].as_str() {
+        Some("delete") => edits::restore(
+            folder,
+            &file,
+            decision["before"]
+                .as_str()
+                .ok_or("This Undo record has no saved file contents.")?,
+        ),
+        Some("rename") => edits::unrename(
+            folder,
+            &file,
+            decision["to"]
+                .as_str()
+                .ok_or("This Undo record has no new name.")?,
+        ),
+        _ => edits::revert(
+            folder,
+            &file,
+            decision["before"].as_str(),
+            decision["after"]
+                .as_str()
+                .ok_or("This Undo record has no saved file contents.")?,
+        ),
+    }
     .map_err(text)?;
     Ok(store
         .finish_file_review(

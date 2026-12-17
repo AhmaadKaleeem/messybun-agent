@@ -39,7 +39,9 @@ function Workspace() {
   const [editsFor, setEditsFor] = useState("");
   const [project, setProject] = useState(() => stored("messy-bun.project", ""));
   const [asks, setAsks] = useState<Ask[]>([]);
-  const [notes, setNotes] = useState<Note[]>([]); // review comments waiting for the next question
+  // Review comments waiting for the next question. They survive a restart.
+  const [notes, setNotes] = useState<Note[]>(() => { try { return JSON.parse(stored("messy-bun.review-notes", "[]")) as Note[]; } catch { return []; } });
+  useEffect(() => localStorage.setItem("messy-bun.review-notes", JSON.stringify(notes)), [notes]);
   const [trusting, setTrusting] = useState({ path: "", level: 0 });
   const [prompt, setPrompt] = useState("");
   const [search, setSearch] = useState("");
@@ -327,8 +329,8 @@ function Workspace() {
     onStep.onmessage = (line) => patch(id, (t) => ({ steps: [...(t.steps ?? []), line] }));
     const onPlan = new Channel<Task["plan"]>();
     onPlan.onmessage = (plan) => patch(id, () => ({ plan }));
-    const onSaved = new Channel<string>();
-    onSaved.onmessage = (restore) => patch(id, () => ({ restore }));
+    const onSaved = new Channel<Pick<Task, "restore" | "restoreEnd">>();
+    onSaved.onmessage = (saved) => patch(id, () => saved);
     const onAsk = new Channel<Omit<Ask, "folder" | "provider">>();
     onAsk.onmessage = (ask) => {
       setAsks((list) => [...list, { ...ask, folder: turn.project, provider: turn.provider }]);
@@ -419,7 +421,7 @@ function Workspace() {
   }
   const keep = (r: Review) => change(r, "keep", async () => {
     const { before, after, recorded } = await invoke<{ before: string | null; after: string; recorded: boolean }>("apply_change", {
-      run: r.turn.id, index: r.index, project: r.turn.project, file: r.edit.file, old: r.edit.old, new: r.edit.new,
+      run: r.turn.id, index: r.index, project: r.turn.project, file: r.edit.file, change: { old: r.edit.old, new: r.edit.new, op: r.edit.op, to: r.edit.to },
     });
     if (!recorded) unsaved();
     return { kept: true, before, after };
@@ -726,7 +728,7 @@ function Workspace() {
                           <b>{PROVIDER_NAME[turn.provider]}</b>
                           <span>{nameOf(turn.provider, turn.account)} account{turn.model && `, ${turn.model}`}{turn.started && `, ${new Date(turn.started).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}</span>
                         </p>
-                        {turn.restore && <ChangesPanel turn={turn} notes={notes} onNotes={setNotes} />}
+                        {turn.restore && <ChangesPanel turn={turn} notes={notes} onNotes={setNotes} onEnd={(restoreEnd) => patch(turn.id, () => ({ restoreEnd }))} />}
                         {!turn.restore && turn.status !== "running" && turn.steps?.some((line) => CHANGED.test(line)) && (
                           <div className="changed">
                             <p>These files changed while it worked. Open History to compare or undo.</p>

@@ -74,11 +74,12 @@ pub(crate) async fn review_changes(
     history: State<'_, History>,
     project: String,
     id: String,
+    until: Option<String>,
 ) -> Result<Value, String> {
     let _one = history.0.lock().await;
     checkpoints(&app, &project)
         .await?
-        .review(&id)
+        .review(&id, until.as_deref())
         .await
         .map_err(text)
 }

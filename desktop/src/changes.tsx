@@ -10,7 +10,7 @@ const KIND = { added: "Added", removed: "Removed", changed: "Changed", renamed: 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The files an agent changed on its own, with the lines that changed, an undo for each and a place for comments. */
-export function ChangesPanel({ turn, notes, onNotes }: { turn: Task; notes: Note[]; onNotes: (next: Note[]) => void }) {
+export function ChangesPanel({ turn, notes, onNotes, onEnd }: { turn: Task; notes: Note[]; onNotes: (next: Note[]) => void; onEnd: (id: string) => void }) {
   const [overview, setOverview] = useState<Overview>();
   const [error, setError] = useState("");
   const [said, setSaid] = useState("");
@@ -19,15 +19,15 @@ export function ChangesPanel({ turn, notes, onNotes }: { turn: Task; notes: Note
   const [draft, setDraft] = useState("");
   const chat = turn.chat ?? turn.id;
 
-  async function load() {
+  async function load(until = turn.restoreEnd) {
     try {
-      setOverview(await invoke<Overview>("review_changes", { project: turn.project, id: turn.restore }));
+      setOverview(await invoke<Overview>("review_changes", { project: turn.project, id: turn.restore, until }));
       setError("");
     } catch (reason) {
       setError(String(reason));
     }
   }
-  useEffect(() => { if (turn.restore && turn.status !== "running") void load(); }, [turn.restore, turn.status]);
+  useEffect(() => { if (turn.restore && turn.status !== "running") void load(); }, [turn.restore, turn.restoreEnd, turn.status]);
 
   async function undo(file: Changed) {
     setBusy(file.path);
@@ -39,7 +39,10 @@ export function ChangesPanel({ turn, notes, onNotes }: { turn: Task; notes: Note
       setSaid(done.skipped.length
         ? done.skipped.map((s) => `${visible(s.path)} was not undone. ${s.reason}.`).join(" ")
         : `The change to ${visible(file.path)} is undone.`);
-      await load();
+      // The review now compares with the folder as it is after the undo.
+      const end = await invoke<string | null>("end_review", { project: turn.project, run: turn.id });
+      if (end) onEnd(end);
+      await load(end ?? turn.restoreEnd);
     } catch (reason) {
       setError(String(reason));
     }
@@ -67,8 +70,8 @@ export function ChangesPanel({ turn, notes, onNotes }: { turn: Task; notes: Note
               <span className="quiet">{file.change === "renamed" ? `Renamed from ${visible(file.from ?? "")}` : KIND[file.change]}</span>
               {file.text && <span className="counts">{plural(added, "line")} added, {removed} removed</span>}
             </header>
-            {file.text && file.change === "renamed" && !added && !removed ? (
-              <p className="quiet">The content is the same. Only the name changed.</p>
+            {file.text && !added && !removed ? (
+              <p className="quiet">{file.change === "renamed" ? "The content is the same. Only the name changed." : "The text is the same. Only line endings or file settings changed."}</p>
             ) : file.text ? (
               <div className="diff">
                 {hunks(lines).map((row, i) => {

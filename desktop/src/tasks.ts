@@ -20,6 +20,7 @@ export type Task = {
   plan?: { step: string; status: "pending" | "inProgress" | "completed" }[]; // live only
   decisions?: Record<number, Decision>; // by position of the proposed change in the answer
   restore?: string; // the checkpoint taken before the agent could change files
+  restoreEnd?: string; // the checkpoint taken when the run ended
 };
 
 export type Decision = { kept: false } | { kept: true; before: string | null; after: string };

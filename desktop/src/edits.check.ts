@@ -10,6 +10,16 @@ assert.deepEqual(parse(block("", "new file\n")).edits, [{ file: "a.js", old: "",
 assert.deepEqual(parse(block("gone\n", "")).edits, [{ file: "a.js", old: "gone\n", new: "" }]);
 assert.deepEqual(parse("So:\n```messybun-edit a.js\n<<<<<<< BEF"), { text: "So:\n", edits: [], writing: true });
 assert.deepEqual(diff("a\nb\nc", "a\nB\nc").map((line) => line.kind), ["same", "del", "add", "same"]);
+// A delete and a rename come out in the order the agent wrote them, with the text changes.
+const mixed = parse("A\n```messybun-delete old.txt\n```\nB\n" + block("x\n", "y\n") + "\n```messybun-rename a/b.txt\nc/d.txt\n```\nC");
+assert.deepEqual(mixed.edits, [
+  { file: "old.txt", old: "", new: "", op: "delete" },
+  { file: "a.js", old: "x", new: "y" },
+  { file: "a/b.txt", old: "", new: "", op: "rename", to: "c/d.txt" },
+]);
+assert.equal(parse("Go\n```messybun-delete a.txt\n").writing, true);
+assert.equal(parse("Go\n```messybun-delete a.txt\n").text, "Go\n");
+assert.equal(parse("```messybun-delete a.txt\nnot empty\n```").edits.length, 0);
 assert.equal(parse(block("Title\n", "Title\n=======\nnew\n")).edits.length, 0);
 assert.equal(diff("a", "a\n").filter((line) => line.kind === "add").length, 1);
 assert.equal(visible("a\u202Eb"), "a[U+202E]b");

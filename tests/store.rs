@@ -455,11 +455,13 @@ fn the_restore_point_of_a_run_survives_a_restart() {
     store.begin(&run("one", "a", true)).unwrap();
     store.begin(&run("two", "b", false)).unwrap();
     store.set_restore("one", "0001-abcd").unwrap();
+    store.set_restore_end("one", "0002-beef").unwrap();
     drop(store);
 
     let tasks = Store::open(&path).unwrap().tasks().unwrap();
     let task = |id: &str| tasks.iter().find(|task| task["id"] == id).unwrap();
     assert_eq!(task("one")["restore"], "0001-abcd");
+    assert_eq!(task("one")["restoreEnd"], "0002-beef");
     // A run that never saved a restore point has none to show.
     assert!(task("two").get("restore").is_none());
 }

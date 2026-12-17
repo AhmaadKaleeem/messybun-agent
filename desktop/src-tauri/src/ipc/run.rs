@@ -20,8 +20,8 @@ pub(crate) async fn run_task(
     on_step: Channel<String>,
     on_plan: Channel<Value>,
     on_ask: Channel<Value>,
-    // The restore point taken before the provider may change files.
-    on_saved: Channel<String>,
+    // The checkpoints around the run: `{"restore": id}` before it and `{"restoreEnd": id}` after it.
+    on_saved: Channel<Value>,
     approvals: State<'_, Approvals>,
 ) -> Result<String, String> {
     let (provider, home) = profile(&app, &provider, &account)?;
@@ -116,9 +116,11 @@ pub(crate) async fn run_task(
             let _ = on_plan.send(plan.clone());
         }
         Update::Usage { used, max } => {
-            let _ = db
-                .lock()
-                .and_then(|store| store.set_usage(&chat, provider.name(), &account, used, max).map_err(text));
+            let _ = db.lock().and_then(|store| {
+                store
+                    .set_usage(&chat, provider.name(), &account, used, max)
+                    .map_err(text)
+            });
         }
         Update::CommandResult { status, exit_code } => {
             let _ = db.lock().and_then(|store| {
@@ -144,7 +146,7 @@ pub(crate) async fn run_task(
                 .map_err(std::io::Error::other)?
                 .save("Before a provider changes files")
                 .await?;
-            let _ = on_saved.send(saved.id.clone());
+            let _ = on_saved.send(serde_json::json!({ "restore": saved.id }));
             // Kept with the run, so its changes can be reviewed after a restart.
             let _ = db
                 .lock()
@@ -249,6 +251,10 @@ pub(crate) async fn run_task(
         Err(error) => ("failed", "", error.as_str()),
     };
     if let Some(before) = before {
+        // What the run left behind, so a later run does not show up in this run's review.
+        if let Some(end) = save_end(&app, &db, &project, &id).await {
+            let _ = on_saved.send(serde_json::json!({ "restoreEnd": end }));
+        }
         for line in changed_since(&app, &project, &before).await {
             let _ = on_step.send(line.clone());
             steps.push(line);
@@ -259,6 +265,31 @@ pub(crate) async fn run_task(
         .finish(&id, status, &output, session, error)
         .map_err(text)?;
     result
+}
+
+/// Saves the folder as the end of a run and keeps the checkpoint with the run.
+pub(crate) async fn save_end(app: &AppHandle, db: &Db, project: &str, run: &str) -> Option<String> {
+    let history = app.state::<History>();
+    let _turn = history.0.lock().await;
+    let saved = checkpoints(app, project)
+        .await
+        .ok()?
+        .save("After a provider changed files")
+        .await
+        .ok()?;
+    db.lock().ok()?.set_restore_end(run, &saved.id).ok()?;
+    Some(saved.id)
+}
+
+/// After an undo, the review of that run compares against the folder as it is now.
+#[tauri::command]
+pub(crate) async fn end_review(
+    app: AppHandle,
+    db: State<'_, Db>,
+    project: String,
+    run: String,
+) -> Result<Option<String>, String> {
+    Ok(save_end(&app, &db, &project, &run).await)
 }
 
 /// One plain line for each file that differs from the checkpoint, whoever changed it.

@@ -177,3 +177,48 @@ pub fn revert(project: &Path, file: &str, before: Option<&str>, after: &str) -> 
         None => fs::remove_file(path),
     }
 }
+
+/// Deletes one text file and keeps its text, so undo can bring it back.
+pub fn remove(project: &Path, file: &str) -> io::Result<Applied> {
+    let path = resolve(project, file)?;
+    let Some(before) = read(&path)? else {
+        return Err(refuse("That file does not exist."));
+    };
+    fs::remove_file(&path)?;
+    Ok(Applied {
+        before: Some(before),
+        after: String::new(),
+    })
+}
+
+/// Puts a deleted file back, unless something took its place.
+pub fn restore(project: &Path, file: &str, before: &str) -> io::Result<()> {
+    let path = resolve(project, file)?;
+    if path.symlink_metadata().is_ok() {
+        return Err(refuse("A file is there now, so it was left alone."));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    write(&path, before)
+}
+
+/// Moves one file. It never replaces a file and never leaves the folder.
+pub fn rename(project: &Path, from: &str, to: &str) -> io::Result<()> {
+    let (source, target) = (resolve(project, from)?, resolve(project, to)?);
+    if !fs::metadata(&source)?.is_file() {
+        return Err(refuse("Only a file can be renamed here."));
+    }
+    if target.symlink_metadata().is_ok() {
+        return Err(refuse("A file with that name already exists."));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(source, target)
+}
+
+/// Moves a renamed file back, unless something took its old place.
+pub fn unrename(project: &Path, from: &str, to: &str) -> io::Result<()> {
+    rename(project, to, from)
+}

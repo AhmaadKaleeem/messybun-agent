@@ -1,5 +1,5 @@
 /** Changes an agent proposes as text. Nothing is written until the user keeps one. */
-export type Edit = { file: string; old: string; new: string };
+export type Edit = { file: string; old: string; new: string; op?: "delete" | "rename"; to?: string };
 
 export const EDIT_RULES = `You cannot write files. To propose a change, put each one in its own block, exactly like this:
 
@@ -11,7 +11,19 @@ the new lines
 >>>>>>> AFTER
 \`\`\`
 
-The BEFORE text must appear only once in the file. Leave it empty to create a new file. The user decides whether each change is made. Explain the change in plain words outside the block.
+The BEFORE text must appear only once in the file. Leave it empty to create a new file.
+To delete a file, use a block with the path and nothing inside:
+
+\`\`\`messybun-delete path/inside/the/folder.txt
+\`\`\`
+
+To rename or move a file, put the new path alone on the line inside the block:
+
+\`\`\`messybun-rename old/path.txt
+new/path.txt
+\`\`\`
+
+ The user decides whether each change is made. Explain the change in plain words outside the block.
 Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;
 
 /** Sent in a folder the person trusts, where actions can be asked for. */
@@ -21,7 +33,14 @@ export const TRUSTED_RULES = `You can use your tools in this folder, including y
 export const DIRECT_RULES = `You can read and change files in this folder. Make the changes yourself with your file tools, then say in plain words what you changed and why. You cannot run programs. Some files are protected and will be refused. Say so when that happens and do not look for another way.
 Write like a person talking. Short plain sentences. No dashes, and no colons in your sentences.`;
 
-const BLOCK = /^```messybun-edit[ \t]+(.+?)[ \t]*\n<{7} BEFORE\n([\s\S]*?)^={7}\n([\s\S]*?)^>{7} AFTER\n```[ \t]*$/gm;
+const BLOCK = new RegExp(
+  [
+    String.raw`^\`\`\`messybun-edit[ \t]+(.+?)[ \t]*\n<{7} BEFORE\n([\s\S]*?)^={7}\n([\s\S]*?)^>{7} AFTER\n\`\`\`[ \t]*$`,
+    String.raw`^\`\`\`messybun-delete[ \t]+(.+?)[ \t]*\n\`\`\`[ \t]*$`,
+    String.raw`^\`\`\`messybun-rename[ \t]+(.+?)[ \t]*\n(.+?)[ \t]*\n\`\`\`[ \t]*$`,
+  ].join("|"),
+  "gm",
+);
 const MARKER = /^(<{7}|={7}|>{7})/m;
 
 /** Characters that are invisible or reorder text, shown as their code so nothing hides in a change. */
@@ -32,7 +51,10 @@ export const visible = (text: string) =>
 /** Splits an answer into its readable text and its proposed changes. */
 export function parse(output: string, finished = true): { text: string; edits: Edit[]; writing: boolean } {
   const edits: Edit[] = [];
-  let text = output.replace(/\r\n/g, "\n").replace(BLOCK, (_, file: string, before: string, after: string) => {
+  let text = output.replace(/\r\n/g, "\n").replace(BLOCK, (_, file: string, before: string, after: string, gone: string, from: string, to: string) => {
+    const label = (name: string) => finished ? `*Change to ${name} is in the review panel.*` : `*A change to ${name} was not offered because this answer did not finish.*`;
+    if (gone) { edits.push({ file: gone, old: "", new: "", op: "delete" }); return label(gone); }
+    if (from) { edits.push({ file: from, old: "", new: "", op: "rename", to }); return label(from); }
     // A marker inside the content means the split is a guess, so offer nothing.
     if (MARKER.test(before) || MARKER.test(after)) return `*A change to ${file} could not be read safely. Ask for it again.*`;
     // The newline before each marker is not part of the line when both sides have text.
@@ -40,9 +62,9 @@ export function parse(output: string, finished = true): { text: string; edits: E
     edits.push({ file, old: both ? before.replace(/\n$/, "") : before, new: both ? after.replace(/\n$/, "") : after });
     return finished ? `*Change to ${file} is in the review panel.*` : `*A change to ${file} was not offered because this answer did not finish.*`;
   });
-  const open = text.indexOf("```messybun-edit");
-  if (open >= 0) text = text.slice(0, open);
-  return { text, edits, writing: open >= 0 };
+  const open = Math.min(...["```messybun-edit", "```messybun-delete", "```messybun-rename"].map((fence) => { const at = text.indexOf(fence); return at < 0 ? Infinity : at; }));
+  if (open < Infinity) text = text.slice(0, open);
+  return { text, edits, writing: open < Infinity };
 }
 
 export type Line = { kind: "same" | "add" | "del"; text: string };

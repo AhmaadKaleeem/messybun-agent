@@ -543,10 +543,14 @@ impl Checkpoints {
     /// What has happened since the checkpoint, with the text on both sides where it is small text.
     /// A file that was moved and not edited is one `renamed` entry that names its old path in `from`.
     /// `text` is false when a side exists but is not shown. `more` counts the files left off the list.
-    pub async fn review(&self, id: &str) -> io::Result<Value> {
+    /// Up to the checkpoint `until`, or up to the folder as it is now.
+    pub async fn review(&self, id: &str, until: Option<&str>) -> io::Result<Value> {
         let _one = ONE_AT_A_TIME.lock().await;
         let then = self.tree(id).await?;
-        let (now, _) = self.snapshot().await?;
+        let now = match until {
+            Some(end) => self.tree(end).await?,
+            None => self.snapshot().await?.0,
+        };
         let output = self
             .git(&["diff-tree", "-r", "-z", "-M100%", &then, &now], &[])
             .await?;

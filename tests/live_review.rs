@@ -1,11 +1,11 @@
-//! A real Claude Code turn changes files in a trusted folder, then the changes are reviewed and undone.
+//! A real agent turn changes files in a trusted folder, then the changes are reviewed and undone.
 //! `cargo test --locked --test live_review -- --ignored`
 use std::fs;
 
 use messy_bun::checkpoints::Checkpoints;
-use messy_bun::claude;
 use messy_bun::codex::{Ask, TurnOptions};
 use messy_bun::discovery::{self, Tool};
+use messy_bun::{claude, codex};
 use tokio::sync::mpsc;
 
 const PROMPT: &str = "Do exactly three things in this folder with your tools, then say done. \
@@ -13,8 +13,19 @@ const PROMPT: &str = "Do exactly three things in this folder with your tools, th
 
 #[tokio::test]
 #[ignore = "uses the signed-in Claude account"]
-async fn a_real_agent_change_is_reviewed_and_undone() {
-    let root = std::env::temp_dir().join(format!("messybun-review-{}", std::process::id()));
+async fn a_real_claude_change_is_reviewed_and_undone() {
+    reviewed_and_undone("claude").await;
+}
+
+#[tokio::test]
+#[ignore = "uses the signed-in Codex account"]
+async fn a_real_codex_change_is_reviewed_and_undone() {
+    reviewed_and_undone("codex").await;
+}
+
+async fn reviewed_and_undone(provider: &str) {
+    let root =
+        std::env::temp_dir().join(format!("messybun-review-{provider}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
@@ -35,7 +46,7 @@ async fn a_real_agent_change_is_reviewed_and_undone() {
     let options = TurnOptions {
         trusted: true,
         approve: Some(approve),
-        model: Some("haiku".into()),
+        model: (provider == "claude").then(|| "haiku".into()),
         ..Default::default()
     };
     let person = async {
@@ -49,15 +60,20 @@ async fn a_real_agent_change_is_reviewed_and_undone() {
         }
     };
     let run = async {
-        let exe = discovery::find(Tool::Claude).unwrap();
-        let result = claude::inspect(&exe, &project, None, &options, PROMPT, |_| {}).await;
+        let result = if provider == "claude" {
+            let exe = discovery::find(Tool::Claude).unwrap();
+            claude::inspect(&exe, &project, None, &options, PROMPT, |_| {}).await
+        } else {
+            let exe = discovery::find(Tool::Codex).unwrap();
+            codex::inspect(&exe, &project, None, &options, PROMPT, |_| {}).await
+        };
         drop(options);
         result
     };
     let (result, ()) = tokio::join!(run, person);
     result.unwrap();
 
-    let review = history.review(&before.id).await.unwrap();
+    let review = history.review(&before.id, None).await.unwrap();
     println!("{review:#}");
     let find = |path: &str| {
         review["files"]

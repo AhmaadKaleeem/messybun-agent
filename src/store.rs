@@ -94,6 +94,7 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (provider, account)
      );",
     "ALTER TABLE runs ADD COLUMN restore TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE runs ADD COLUMN restore_end TEXT NOT NULL DEFAULT '';",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -254,6 +255,10 @@ fn task(row: &Row) -> rusqlite::Result<Value> {
     if !restore.is_empty() {
         task["restore"] = restore.into();
     }
+    let restore_end = text("restore_end")?;
+    if !restore_end.is_empty() {
+        task["restoreEnd"] = restore_end.into();
+    }
     for name in ["started", "ended"] {
         if let Some(time) = row.get::<_, Option<i64>>(name)? {
             task[name] = time.into();
@@ -377,6 +382,17 @@ impl Store {
     pub fn set_restore(&self, id: &str, restore: &str) -> io::Result<()> {
         self.0
             .execute("UPDATE runs SET restore = ?2 WHERE id = ?1", [id, restore])
+            .map(|_| ())
+            .map_err(failed)
+    }
+
+    /// The checkpoint taken when the run ended, so a later run does not leak into its review.
+    pub fn set_restore_end(&self, id: &str, restore: &str) -> io::Result<()> {
+        self.0
+            .execute(
+                "UPDATE runs SET restore_end = ?2 WHERE id = ?1",
+                [id, restore],
+            )
             .map(|_| ())
             .map_err(failed)
     }
