@@ -554,6 +554,48 @@ fn mcp_command(executable: &Path, home: Option<&Path>, args: &[&str]) -> Spec {
     }
 }
 
+/// Asks Codex to compact one thread, as its `/compact` does, and waits until it is done.
+pub async fn compact(
+    executable: &Path,
+    folder: &Path,
+    home: Option<&Path>,
+    thread: &str,
+) -> io::Result<()> {
+    if !crate::claude::safe_id(thread) {
+        return Err(io::Error::other("That thread name is not valid."));
+    }
+    let (run, mut input, mut output) = launch(executable, folder, home, &[])?;
+    let working = async {
+        initialize_and_read_account(&mut input, &mut output).await?;
+        send(
+            &mut output,
+            json!({"id": 3, "method": "thread/resume", "params": {"threadId": thread}}),
+        )
+        .await?;
+        receive(&mut input, 3, |_| Ok(())).await?;
+        send(
+            &mut output,
+            json!({"id": 4, "method": "thread/compact/start", "params": {"threadId": thread}}),
+        )
+        .await?;
+        let mut done = false;
+        receive(&mut input, 4, |message| {
+            done |= message["method"] == "thread/compacted";
+            Ok(())
+        })
+        .await?;
+        while !done {
+            let message = read_message(&mut input).await?;
+            done = message["method"] == "thread/compacted"
+                || (message["method"] == "turn/completed"
+                    && message["params"]["threadId"] == thread);
+        }
+        Ok(())
+    };
+    run.finish("Codex compact", Some(Duration::from_secs(300)), working)
+        .await
+}
+
 /// The web address of each server that has one, by name. Servers that run a local program have none.
 pub fn server_urls(listing: &str) -> std::collections::HashMap<String, String> {
     let list: Vec<Value> = serde_json::from_str(listing).unwrap_or_default();
@@ -773,6 +815,11 @@ pub enum Update<'a> {
         status: &'a str,
         exit_code: Option<i32>,
     },
+    /// What the thread's context holds now, and its window, in tokens.
+    Usage {
+        used: u64,
+        max: u64,
+    },
 }
 
 /// A step line is agent output: one line, bounded, without anything naming a credential.
@@ -978,6 +1025,15 @@ pub async fn run_read_only_turn(
                 if let Some(delta) = params["delta"].as_str() {
                     wrote = true;
                     on_update(Update::Text(delta));
+                }
+            }
+            Some("thread/tokenUsage/updated") => {
+                let usage = &params["tokenUsage"];
+                if let (Some(used), Some(max)) = (
+                    usage["last"]["totalTokens"].as_u64(),
+                    usage["modelContextWindow"].as_u64(),
+                ) {
+                    on_update(Update::Usage { used, max });
                 }
             }
             Some("turn/plan/updated") if params["turnId"] == turn_id => {

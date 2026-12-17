@@ -10,7 +10,7 @@ async fn run(lines: &[serde_json::Value]) -> (std::io::Result<String>, String) {
         Update::Text(delta) => text.push_str(delta),
         // Steps are marked so the assertions below would catch one leaking in as text.
         Update::Step(line) => text.push_str(&format!("[{line}]")),
-        Update::Plan(_) => {}
+        Update::Plan(_) | Update::Usage { .. } => {}
         Update::CommandResult { .. } => panic!("restricted Claude emitted a command result"),
     })
     .await;

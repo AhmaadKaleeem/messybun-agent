@@ -274,7 +274,7 @@ pub fn context_summary(reply: &Value) -> Value {
         "percent": reply["percentage"], "categories": categories})
 }
 
-fn safe_id(id: &str) -> bool {
+pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 

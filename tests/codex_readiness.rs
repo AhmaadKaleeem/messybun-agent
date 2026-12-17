@@ -170,7 +170,7 @@ async fn a_read_only_turn_streams_only_its_own_output_and_disallows_approval() {
             |update| match update {
                 Update::Text(delta) => result_text.push_str(delta),
                 Update::Step(line) => result_text.push_str(&format!("[{line}]")),
-                Update::Plan(_) => {}
+                Update::Plan(_) | Update::Usage { .. } => {}
                 Update::CommandResult { .. } => panic!("the fixture sends no command result"),
             }
         ),
@@ -239,7 +239,7 @@ async fn a_follow_up_resumes_the_thread_read_only_and_reports_commands() {
             Update::CommandResult { status, exit_code } => {
                 exits.push((status.to_owned(), exit_code))
             }
-            Update::Text(_) | Update::Plan(_) => {}
+            Update::Text(_) | Update::Plan(_) | Update::Usage { .. } => {}
         },
     )
     .await

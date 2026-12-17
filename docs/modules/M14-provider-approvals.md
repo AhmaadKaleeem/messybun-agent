@@ -62,7 +62,10 @@ The Connectors tab lists each account's connectors and servers with their state.
 - Antigravity has no agent command line to run, so it has no list yet.
 
 ## Context meter
-A trusted Claude Code chat shows its context use, from the `get_context_usage` request of Claude Code. A list shows each part: system prompt, tools, skills, messages and the rest. Compact runs `claude -p --resume <session> /compact`, as `/compact` does in a terminal. It uses the account's tokens once. The meter has no Codex version yet.
+The Context button of a chat shows two counts, each with its own compact.
+
+- **Provider row.** Claude Code gives a count by part (system prompt, tools, skills, messages) from its `get_context_usage` request, for a trusted folder. Codex gives the count of its last turn (`thread/tokenUsage/updated`), kept per chat, so it shows after the next reply. Compact runs `claude -p --resume <session> /compact` or Codex `thread/compact/start`. Both use the account once. Claude Code also has an Auto-compact size, passed as `--autocompact`.
+- **Messy Bun row.** Messy Bun counts its own record of the chat (4 characters per token, an estimate) and what it would send to a provider that cannot resume. Summarize chat asks the open provider, read-only, for a short summary under fixed headings. Messy Bun keeps it per chat. A handoff without a native session then sends the summary and the turns after it. The recorded turns stay whole.
 
 ## Node.js
 The installer ships Node.js (with npm and npx) in the `node` folder next to the app, and shows a notice. It does not change the Node.js on the computer. A provider process finds this copy only after the person's own PATH, so the person's Node comes first.

@@ -1276,7 +1276,7 @@ function Workspace() {
                     </Select>
                   )}
                   {!starting && folderPick}
-                  {!starting && chat && trusted && account.provider === "claude" && <ContextMeter account={account.name} folder={folder} chat={chat} busy={running} />}
+                  {!starting && chat && <ContextMeter provider={account.provider} account={account.name} folder={folder} chat={chat} busy={running} />}
                 </div>
                 {running
                   ? <button key="stop" type="button" className="btn send" aria-disabled={stopping === latest.id} onClick={stop}><Icon name="stop" />{stopping === latest.id ? "Stopping…" : "Stop"}</button>

@@ -323,3 +323,49 @@ fn only_explicit_project_notes_become_confirmed_or_unresolved_context() {
     assert!(!context.contains("private"));
     assert!(store.project_context("other").unwrap().is_empty());
 }
+
+#[test]
+fn a_summary_stands_for_older_turns_in_a_handoff_and_the_history_stays_whole() {
+    let store = Store::open(&database("summary")).unwrap();
+    let mut first = run("one", "chat", false);
+    first.prompt = "Fix the invoice totals";
+    store.begin(&first).unwrap();
+    store
+        .finish(
+            "one",
+            "completed",
+            "The rounding is wrong in totals.rs",
+            "claude-1",
+            "",
+        )
+        .unwrap();
+    let (recorded, handoff) = store.chat_size("chat").unwrap();
+    assert!(recorded > 0 && handoff > 0);
+
+    store
+        .set_summary("chat", "Task: fix totals. Found: rounding in totals.rs.")
+        .unwrap();
+    let mut codex = run("two", "chat", false);
+    codex.provider = "codex";
+    let next = store.continuation(&codex).unwrap();
+    assert!(next.context.contains("Found: rounding in totals.rs."));
+    assert!(
+        !next
+            .context
+            .contains("The rounding is wrong in totals.rs\n"),
+        "{}",
+        next.context
+    );
+    // The original turn is still recorded.
+    assert_eq!(store.chat_size("chat").unwrap().0, recorded);
+    store
+        .set_usage("chat", "codex", "default", 40_000, 200_000)
+        .unwrap();
+    assert_eq!(
+        store.usage("chat", "codex", "default").unwrap(),
+        Some((40_000, 200_000))
+    );
+    store.delete_chat("chat").unwrap();
+    assert_eq!(store.usage("chat", "codex", "default").unwrap(), None);
+    assert_eq!(store.summary("chat").unwrap(), None);
+}

@@ -211,7 +211,7 @@ pub async fn error_tail(mut errors: impl AsyncRead + Unpin) -> String {
     detail
 }
 
-pub(crate) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
     const MARKERS: &[&str] = &[
         "token",
         "secret",
