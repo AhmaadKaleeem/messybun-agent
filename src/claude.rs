@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::checkpoints::UNSAVED_SECRETS;
-use crate::codex::{NOTE, Policy, RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, short, step};
 use crate::process::{Spec, error_tail, redact, run_text, start};
+use crate::turn::{NOTE, Policy, RUN_LIMIT, SIGN_IN_LIMIT, TurnOptions, Update, ask, short, step};
 
 /// `--restricted` drops code-running tools, ignores settings files (and their hooks)
 /// and confines file tools to the working directory.
