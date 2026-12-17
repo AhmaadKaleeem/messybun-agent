@@ -12,7 +12,7 @@ use messy_bun::codex::{Ask, Policy, TurnOptions, Update};
 use messy_bun::discovery::{self, Tool};
 use messy_bun::git::Repo;
 use messy_bun::process::redact;
-use messy_bun::store::{ExecutionEvidence, NewRun, Store};
+use messy_bun::store::{ExecutionEvidence, NewRun, Rules, Store};
 use messy_bun::{claude, codex, commands, edits};
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
@@ -176,6 +176,8 @@ fn main() {
             ipc::accounts::list_accounts,
             ipc::accounts::add_account,
             ipc::accounts::remove_account,
+            ipc::accounts::account_rules,
+            ipc::accounts::set_account_rules,
             ipc::checkpoints::list_checkpoints,
             ipc::checkpoints::save_checkpoint,
             ipc::checkpoints::compare_checkpoint,

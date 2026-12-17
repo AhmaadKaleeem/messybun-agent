@@ -422,3 +422,8 @@ dialog.manage input[aria-label^="Find"] { width: 100%; }
 .choices .muted { margin-left: 4px; }
 .group { margin: 1rem 0 .25rem; font-size: 14px; font-weight: 600; }
 .manage .x { position: sticky; top: -24px; z-index: 1; justify-self: end; margin-bottom: -18px; background: var(--panel); }
+
+.limits-form { width: 100%; display: grid; gap: 12px; max-width: 420px; padding: 12px 0; }
+.limits-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.limits-form fieldset { border: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.limits-form .tick { display: flex; align-items: center; gap: 8px; color: inherit; }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use messy_bun::store::{ExecutionEvidence, NewRun, Store};
+use messy_bun::store::{ExecutionEvidence, NewRun, Rules, Store};
 use serde_json::{Value, json};
 
 fn database(name: &str) -> PathBuf {
@@ -368,4 +368,82 @@ fn a_summary_stands_for_older_turns_in_a_handoff_and_the_history_stays_whole() {
     store.delete_chat("chat").unwrap();
     assert_eq!(store.usage("chat", "codex", "default").unwrap(), None);
     assert_eq!(store.summary("chat").unwrap(), None);
+}
+
+fn rules(priority: i64, group: &str, projects: &[&str], models: &[&str]) -> Rules {
+    Rules {
+        priority,
+        group: group.to_owned(),
+        projects: projects.iter().map(|text| (*text).to_owned()).collect(),
+        models: models.iter().map(|text| (*text).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn account_rules_survive_a_restart() {
+    let path = database("rules-restart");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .set_account_rules(
+                "codex",
+                "work",
+                &rules(5, "team", &["C:\\work"], &["gpt-6"]),
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let saved = store.account_rules("codex", "work").unwrap();
+    assert_eq!(saved, rules(5, "team", &["C:\\work"], &["gpt-6"]));
+    // An account with no saved rules has the open default.
+    assert_eq!(
+        store.account_rules("codex", "other").unwrap(),
+        rules(0, "", &[], &[])
+    );
+}
+
+#[test]
+fn a_limited_account_refuses_other_projects_and_models() {
+    let store = Store::open(&database("rules-limits")).unwrap();
+    store
+        .set_account_rules("claude", "work", &rules(0, "", &["C:\\work"], &["sonnet"]))
+        .unwrap();
+    store
+        .check_allowed("claude", "work", "C:\\work", "sonnet")
+        .unwrap();
+    // No model chosen means the provider's own default, so the model limit does not apply.
+    store
+        .check_allowed("claude", "work", "C:\\work", "")
+        .unwrap();
+    let project = store
+        .check_allowed("claude", "work", "C:\\home", "sonnet")
+        .unwrap_err();
+    assert!(
+        project.to_string().contains("not allowed in this folder"),
+        "{project}"
+    );
+    let model = store
+        .check_allowed("claude", "work", "C:\\work", "opus")
+        .unwrap_err();
+    assert!(
+        model.to_string().contains("not allowed to use opus"),
+        "{model}"
+    );
+    // Other accounts keep working.
+    store
+        .check_allowed("claude", "default", "C:\\home", "opus")
+        .unwrap();
+}
+
+#[test]
+fn removing_an_account_drops_its_rules() {
+    let store = Store::open(&database("rules-remove")).unwrap();
+    store
+        .set_account_rules("codex", "work", &rules(3, "g", &[], &[]))
+        .unwrap();
+    store.forget_account("codex", "work").unwrap();
+    assert_eq!(
+        store.account_rules("codex", "work").unwrap(),
+        rules(0, "", &[], &[])
+    );
 }

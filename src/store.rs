@@ -84,6 +84,15 @@ const MIGRATIONS: &[&str] = &[
         upto INTEGER NOT NULL,
         summary TEXT NOT NULL
      );",
+    "CREATE TABLE account_rules (
+        provider TEXT NOT NULL,
+        account TEXT NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 0,
+        grp TEXT NOT NULL DEFAULT '',
+        projects TEXT NOT NULL DEFAULT '[]',
+        models TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (provider, account)
+     );",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -248,9 +257,12 @@ fn task(row: &Row) -> rusqlite::Result<Value> {
     Ok(task)
 }
 
+mod accounts;
 mod approvals;
 mod projects;
 mod usage;
+
+pub use accounts::Rules;
 
 impl Store {
     /// Project and executable paths are resolved afresh at both approval transitions.
@@ -598,6 +610,12 @@ impl Store {
                 "This account is answering right now. Stop it or wait, then remove it.",
             ));
         }
+        self.0
+            .execute(
+                "DELETE FROM account_rules WHERE provider = ?1 AND account = ?2",
+                [provider, account],
+            )
+            .map_err(failed)?;
         self.0
             .execute(
                 "UPDATE runs SET session = '' WHERE provider = ?1 AND account = ?2",

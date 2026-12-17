@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { PROVIDER_NAME, type Account, type Provider } from "./tasks";
-import { Accounts, INSTALL_URL, Overview, PACKAGE, STATE_TEXT, accountKey } from "./shared";
+import { Accounts, INSTALL_URL, NO_RULE, Overview, PACKAGE, Rule, STATE_TEXT, accountKey, folderName } from "./shared";
 import { CopyButton, LimitBar, Select } from "./ui";
 
 export type Draft = { provider: Provider; name: string };
 
-export function AccountsView({ accounts, states, overviews, draft, setDraft, nameOf, onRename, onCheck, onSignIn, onAdded, onRemoved, onClose }: {
-  accounts: Account[]; states: Accounts; overviews: Record<string, Overview | null>; draft: Draft; setDraft: (draft: Draft) => void;
+export function AccountsView({ accounts, rules, folders, onRules, states, overviews, draft, setDraft, nameOf, onRename, onCheck, onSignIn, onAdded, onRemoved, onClose }: {
+  accounts: Account[]; rules: Record<string, Rule>; folders: string[]; onRules: () => Promise<void>; states: Accounts; overviews: Record<string, Overview | null>; draft: Draft; setDraft: (draft: Draft) => void;
   nameOf: (provider: Provider, account: string) => string; onRename: (key: string, name: string) => void;
   onCheck: (account: Account) => void; onSignIn: (account: Account) => void; onAdded: (key: string) => Promise<void>; onRemoved: (key: string) => Promise<void>; onClose: () => void;
 }) {
@@ -15,6 +15,19 @@ export function AccountsView({ accounts, states, overviews, draft, setDraft, nam
   const [renaming, setRenaming] = useState({ key: "", name: "" });
   const { provider, name } = draft;
   const [removing, setRemoving] = useState("");
+  const [limits, setLimits] = useState<{ key: string; rule: Rule; models: string } | null>(null);
+  async function saveLimits(account: Account) {
+    if (!limits) return;
+    try {
+      const models = limits.models.split(",").map((m) => m.trim()).filter(Boolean);
+      await invoke("set_account_rules", { provider: account.provider, account: account.name, priority: limits.rule.priority, group: limits.rule.group.trim(), projects: limits.rule.projects, models });
+      setError("");
+      setLimits(null);
+      await onRules();
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
   const [install, setInstall] = useState({ key: "", step: "" });
   async function startInstall(account: Account) {
     setInstall({ key: accountKey(account), step: "running" });
@@ -106,6 +119,7 @@ export function AccountsView({ accounts, states, overviews, draft, setDraft, nam
                 <p className="confirm-remove" role="status">Installing {PROVIDER_NAME[account.provider]}. Follow the instructions in the Windows installer.</p>
               )}
               {!missing && <button type="button" className="btn" onClick={() => onSignIn(account)}>{state === "in" ? "Sign in again" : "Sign in"}</button>}
+              {limits?.key !== key && <button type="button" className="quiet-btn" onClick={() => setLimits({ key, rule: rules[key] ?? NO_RULE, models: (rules[key] ?? NO_RULE).models.join(", ") })}>Order and limits</button>}
               {account.name !== "default" && removing !== key && <button type="button" className="quiet-btn" onClick={() => setRemoving(key)}>Remove</button>}
               {removing === key && (
                 <p className="confirm-remove" role="alert">
@@ -113,6 +127,34 @@ export function AccountsView({ accounts, states, overviews, draft, setDraft, nam
                   <button type="button" className="btn danger" onClick={() => void remove(account)}>Remove account</button>
                   <button type="button" className="quiet-btn" onClick={() => setRemoving("")}>Keep it</button>
                 </p>
+              )}
+              {limits?.key === key && (
+                <form className="limits-form" onSubmit={(event) => { event.preventDefault(); void saveLimits(account); }}>
+                  <label>Order
+                    <input type="number" min={-1000} max={1000} value={limits.rule.priority} aria-describedby={`order-${key}`}
+                      onChange={(event) => setLimits({ ...limits, rule: { ...limits.rule, priority: Number(event.target.value) || 0 } })} />
+                  </label>
+                  <label>Group
+                    <input value={limits.rule.group} maxLength={32} placeholder="For example Team"
+                      onChange={(event) => setLimits({ ...limits, rule: { ...limits.rule, group: event.target.value } })} />
+                  </label>
+                  <fieldset>
+                    <legend>Only these folders. Leave all unticked for any folder.</legend>
+                    {folders.map((path) => (
+                      <label key={path} className="tick">
+                        <input type="checkbox" checked={limits.rule.projects.includes(path)}
+                          onChange={(event) => setLimits({ ...limits, rule: { ...limits.rule, projects: event.target.checked ? [...limits.rule.projects, path] : limits.rule.projects.filter((p) => p !== path) } })} />
+                        {folderName(path)}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <label>Only these models, separated by commas. Leave empty for any model.
+                    <input value={limits.models} onChange={(event) => setLimits({ ...limits, models: event.target.value })} />
+                  </label>
+                  <p className="quiet" id={`order-${key}`}>A higher order number comes first in the lists.</p>
+                  <button type="submit" className="btn primary">Save limits</button>
+                  <button type="button" className="quiet-btn" onClick={() => setLimits(null)}>Cancel</button>
+                </form>
               )}
               <p className="quiet" role="status">
                 {states[key]?.message ?? STATE_TEXT[state]}

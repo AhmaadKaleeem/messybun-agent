@@ -34,7 +34,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M05 | Read only turn, streaming, stop, resume (model haiku) | Live-qualified | Approvals, native writes. [Spec](modules/M05-claude.md) |
 | M05 | Native skills, plugins, MCP, hooks, agents, commands | Implemented | Loads in a [trusted folder](modules/M14-provider-approvals.md). Skills, hooks, agents, commands, `CLAUDE.md` and MCP calls seen live on 2026-12-17 |
 | M07 | Add, rename, remove and check profiles | Integration-tested | Two signed-in accounts live. [Spec](modules/M07-accounts.md) |
-| M07 | Priority, groups, project and model restrictions | Not built | |
+| M07 | Order, groups, folder and model limits | Integration-tested | 2026-12-17, `tests/store.rs`: saved across restart, refusal by folder and by model, dropped on removal. In the built app: limits saved from the Accounts page, and `run_task` refused a model outside the limit. A refusal by folder and the order in the chat picker were not tried in the built app. Groups are stored and have no other use yet |
 | M08 | Model list from the account | Live-qualified | |
 | M08 | Effort choice passed to the provider | Live-qualified | 2026-12-17: every effort the account reports was accepted and answered. Claude: low, medium, high, xhigh, max (`live_claude`). Codex gpt-6.3-astra: low, medium, high, xhigh, max, ultra, persistent (`live_codex_turns`) |
 | M10 | One transcript across providers, steps on each turn | Fixture-tested | A live Claude file read was seen. [Spec](modules/M10-conversations.md) |

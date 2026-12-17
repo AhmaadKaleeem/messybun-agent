@@ -16,6 +16,9 @@ export const EFFORT_NAME: Record<string, string> = { minimal: "Minimal", low: "L
 export const EXAMPLES = ["Explain what this folder is about", "Find mistakes and fix them", "Summarise the documents here"];
 export const PACKAGE: Record<Provider, string> = { claude: "Claude Code from Anthropic", codex: "Codex from OpenAI" };
 export const INSTALL_URL: Record<Provider, string> = { claude: "https://code.claude.com/docs", codex: "https://developers.openai.com/codex/cli" };
+/** What one account may do. Empty lists mean no limit. A higher priority comes first. */
+export type Rule = { priority: number; group: string; projects: string[]; models: string[] };
+export const NO_RULE: Rule = { priority: 0, group: "", projects: [], models: [] };
 export type AccountState = "checking" | "in" | "out" | "apikey" | "unknown" | "error" | "missing";
 export type Accounts = Record<string, { state: AccountState; message?: string }>;
 export const STATE_TEXT: Record<AccountState, string> = {

@@ -31,6 +31,14 @@ pub(crate) async fn run_task(
         return Err("Only Claude Code can change files itself for now.".to_owned());
     }
     let mut options = options(model, effort)?;
+    db.lock()?
+        .check_allowed(
+            provider.name(),
+            &account,
+            &project,
+            options.model.as_deref().unwrap_or_default(),
+        )
+        .map_err(text)?;
     options.edits = edits;
     options.trusted = trusted;
     options.policy = policy.unwrap_or_default();

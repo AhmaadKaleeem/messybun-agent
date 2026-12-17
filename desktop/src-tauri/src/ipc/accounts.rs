@@ -29,6 +29,44 @@ pub(crate) fn remove_account(
 }
 
 #[tauri::command]
+pub(crate) fn account_rules(db: State<'_, Db>) -> Result<Vec<Value>, String> {
+    db.lock()?.all_rules().map_err(text)
+}
+
+#[tauri::command]
+pub(crate) fn set_account_rules(
+    db: State<'_, Db>,
+    provider: String,
+    account: String,
+    priority: i64,
+    group: String,
+    projects: Vec<String>,
+    models: Vec<String>,
+) -> Result<(), String> {
+    let provider = Provider::parse(&provider).map_err(text)?;
+    if account != accounts::DEFAULT {
+        accounts::validate(&account).map_err(text)?;
+    }
+    if !(-1000..=1000).contains(&priority) || group.chars().count() > 32 {
+        return Err(
+            "Use a priority from -1000 to 1000 and a group of 32 characters or fewer.".to_owned(),
+        );
+    }
+    if projects.len() > 50 || models.len() > 50 {
+        return Err("Limit an account to 50 folders and 50 models.".to_owned());
+    }
+    let rules = Rules {
+        priority,
+        group,
+        projects,
+        models,
+    };
+    db.lock()?
+        .set_account_rules(provider.name(), &account, &rules)
+        .map_err(text)
+}
+
+#[tauri::command]
 pub(crate) async fn account_status(
     app: AppHandle,
     provider: String,
@@ -127,7 +165,10 @@ pub(crate) async fn sign_in(
 
 /// Runs the official winget package in a window the person can read and close.
 #[tauri::command]
-pub(crate) async fn install_tool(provider: String, installer: State<'_, Installer>) -> Result<(), String> {
+pub(crate) async fn install_tool(
+    provider: String,
+    installer: State<'_, Installer>,
+) -> Result<(), String> {
     let _active = installer
         .0
         .try_lock()

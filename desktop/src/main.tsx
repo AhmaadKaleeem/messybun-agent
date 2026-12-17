@@ -12,7 +12,7 @@ import { History } from "./history";
 import { Commits } from "./commits";
 import { Commands } from "./commands";
 import { useSignIn } from "./signin";
-import { Project, AccountState, Accounts, CHANGED, CLAUDE_EFFORTS, CLAUDE_MODELS, EFFORT_NAME, EXAMPLES, FALLBACK_ACCOUNTS, INSTALL_URL, Model, Overview, Review, accountKey, folderName, reviews, stored } from "./shared";
+import { Project, Rule, AccountState, Accounts, CHANGED, CLAUDE_EFFORTS, CLAUDE_MODELS, EFFORT_NAME, EXAMPLES, FALLBACK_ACCOUNTS, INSTALL_URL, Model, Overview, Review, accountKey, folderName, reviews, stored } from "./shared";
 import { CopyButton, Icon, LimitBar, Markdown, Progress, Select, Waiting, WindowControls } from "./ui";
 import { AccountsView, Draft } from "./accounts";
 import { Ask, AskCard, ChangeCard, Instructions, POLICY_NOTE, RemoveFolder, TrustFolder } from "./cards";
@@ -27,6 +27,7 @@ function Workspace() {
     if (saved) void invoke("set_autocompact", { tokens: saved }).catch(() => {});
   }, []);
   const [accounts, setAccounts] = useState<Account[]>(FALLBACK_ACCOUNTS);
+  const [rules, setRules] = useState<Record<string, Rule>>({});
   const [accountsError, setAccountsError] = useState("");
   const [codexModels, setCodexModels] = useState<Record<string, Model[]>>({});
   // "" until the person picks one. The old key was written without being asked, so its default does not count.
@@ -119,7 +120,15 @@ function Workspace() {
 
   async function refreshAccounts() {
     try {
-      setAccounts(await invoke<Account[]>("list_accounts"));
+      const [list, saved] = await Promise.all([
+        invoke<Account[]>("list_accounts"),
+        invoke<(Rule & { provider: Provider; account: string })[]>("account_rules"),
+      ]);
+      const known = Object.fromEntries(saved.map((r) => [accountKey({ provider: r.provider, account: r.account }), r]));
+      setRules(known);
+      // Higher priority first, inside each service.
+      const sorted = (provider: Provider) => list.filter((a) => a.provider === provider).sort((a, b) => (known[accountKey(b)]?.priority ?? 0) - (known[accountKey(a)]?.priority ?? 0));
+      setAccounts([...sorted("codex"), ...sorted("claude")]);
       setAccountsError("");
     } catch {
       setAccountsError("Open Messy Bun as a desktop app to use your accounts.");
@@ -670,7 +679,7 @@ function Workspace() {
 
       <main data-start={starting}>
         {view === "accounts" ? (
-          <AccountsView accounts={accounts} states={states} overviews={overviews} draft={draft} setDraft={setDraft} onClose={closeAccounts}
+          <AccountsView accounts={accounts} rules={rules} folders={projects.map((p) => p.path)} onRules={refreshAccounts} states={states} overviews={overviews} draft={draft} setDraft={setDraft} onClose={closeAccounts}
             nameOf={nameOf} onRename={(key, name) => setNames((known) => ({ ...known, [key]: name }))}
             onCheck={(a) => void checkAccount(a)} onSignIn={signing.start}
             onAdded={async (key) => { await refreshAccounts(); openAccounts(key); }}

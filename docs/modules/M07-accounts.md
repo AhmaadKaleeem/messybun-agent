@@ -16,6 +16,19 @@ The app stores only the account name and its config directory. It checks the nam
 ## Remaining
 Live check: two signed-in accounts answer in turn. They do not share a sign-in or a history. This needs a sign-in.
 
+## Order, group and limits (2026-12-17)
+Each account can have an order number, a group name, a list of folders and a list of models. The person sets them under "Order and limits" on the Accounts page. The choice stays manual.
+
+- A higher order number comes first in the account lists. The default is 0.
+- An empty folder list or model list means no limit.
+- A run is refused before it starts when the account is not allowed in that folder, or not allowed to use the named model. The message names the account and says where to change the limit. A run with no named model uses the provider's default and the model limit does not apply.
+- Removing an account deletes its rules.
+- Folder limits compare the saved folder path exactly. A folder saved under a different spelling of the same path does not match.
+
+A group is a label for now. Nothing uses it yet.
+
+Evidence: `tests/store.rs` covers saving across a restart, both refusals, the open default and removal. In the built app the limits saved from the screen and a run with a model outside the limit was refused.
+
 ## Selection
 Selection is manual. Automatic switching stays disabled.
 
