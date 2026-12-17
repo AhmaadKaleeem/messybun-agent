@@ -243,6 +243,8 @@ function Workspace() {
       const picked = await invoke<string | null>("pick_folder");
       if (!picked) return "";
       switchFolder(picked);
+      // Ask at once, so the person never has to find the setting later.
+      if (!(projects.find((p) => p.path === picked)?.trusted)) setTrusting({ path: picked, level: 1 });
       return picked;
     } catch {
       setNotice("Choosing a folder only works in the desktop app.");

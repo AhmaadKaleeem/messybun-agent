@@ -102,6 +102,7 @@ export function TrustFolder({ name, level, onTrust, onClose }: { name: string; l
           <>
             <p>{level === 2 ? "They change and delete files in this folder without asking. They ask for the rest." : "They ask before an action your own rules do not already allow."} Your hooks and allowed tools run without asking.</p>
             <p className="quiet">An action you allow can change anything you can change on this computer. Trust only folders you know.</p>
+            <p className="quiet">If you do not trust it, they only read and suggest. You decide each change.</p>
           </>
         )}
         <div className="actions">
