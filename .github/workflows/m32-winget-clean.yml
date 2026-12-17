@@ -1,0 +1,19 @@
+name: M32 clean WinGet verification
+
+on:
+  push:
+    branches: [verify/m32-winget-clean]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install both CLIs on clean Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install and verify Codex and Claude Code
+        shell: pwsh
+        run: ./tests/m32-winget-clean.ps1
