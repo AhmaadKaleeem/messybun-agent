@@ -41,7 +41,7 @@ Setup lists what each provider loads. No model turn runs.
 Codex skips a folder's `.codex` until it trusts the folder and each hook. A trusted turn passes both as `-c` overrides for that run. The person's `config.toml` does not change. Changed hooks run without a new review.
 
 ## Plugin catalog
-The Plugins button lists each provider's own catalog, per account. Descriptions are one short line.
+The Plugins button (`plugins.tsx`) lists each provider's own catalog, per account. Plugins have their own screen because they install per folder and cost context in every chat. Descriptions are one short line.
 
 | Provider | List | Install | Remove |
 |---|---|---|---|
@@ -54,7 +54,10 @@ The Plugins button lists each provider's own catalog, per account. Descriptions 
 - The remote Codex catalog is over 100 MB, so the app does not list it.
 
 ## Connectors and servers
-The Connectors tab lists each account's connectors and servers with their state. Each account has its own. Use the account chips to pick one.
+The Connectors button (`connectors.tsx`) opens a list of accounts. Pick one to see its connectors and servers with their state. Each account has its own.
+
+- The app loads every account's list at start (`connector-store.ts`). Claude Code and Codex load side by side. Within one provider the accounts load one after another.
+- A connector that another account of the same provider has connected shows "Also in <account>". If this account lacks it, the row shows "Connected in <account>".
 
 - Claude Code: the `claude.ai` entries of `claude mcp list` are connectors. Other entries are servers. Sign in runs `claude mcp login` in its own window. Unlink opens claude.ai/customize/connectors, because Claude Code keeps no connector credentials here and has no unlink command.
 - Codex: `app/list` lists the connected apps first and at most 30 others. Turn off and Turn on write `apps.<id>.enabled` in `config.toml` with `config/value/write`. This takes about 30 seconds. Connect opens the app's install page. `mcpServerStatus/list` gives the servers.
