@@ -18,6 +18,8 @@ A module is accepted when the maintainer checks it against its criteria. No modu
 
 ### What blocks v0.1.0
 
+The [plan for v0.1.0](v0.1.0-plan.md) gives the gaps per module and the order.
+
 - Terminal and file explorer (M18).
 - Attachments (M12).
 - Account priority, groups and restrictions (M07).
