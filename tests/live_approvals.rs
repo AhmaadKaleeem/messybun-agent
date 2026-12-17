@@ -217,7 +217,10 @@ async fn claude_asks_less_at_higher_levels() {
 #[ignore = "uses the signed-in Codex account"]
 async fn codex_asks_less_at_higher_levels() {
     let (inside, outside, questions) = levels("codex", Policy::WhenNeeded).await;
-    assert!(inside && !outside && questions > 0);
+    assert!(
+        inside && !outside && questions > 0,
+        "inside {inside}, outside {outside}, questions {questions}"
+    );
     assert_eq!(levels("codex", Policy::Never).await, (true, true, 0));
 }
 
