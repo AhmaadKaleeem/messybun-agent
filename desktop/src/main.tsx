@@ -623,7 +623,7 @@ function Workspace() {
               await refreshProjects();
             }} />
           <History folder={folder} name={folderName(folder)} />
-          <Commits folder={folder} name={folderName(folder)} />
+          <Commits folder={folder} name={folderName(folder)} writing={running && (edits || trusted)} />
           <Commands key={folder} folder={folder} name={folderName(folder)} />
           <Setup key={`setup ${folder}`} folder={folder} name={folderName(folder)} trusted={trusted}
             people={people} off={off} onOff={refreshOff}

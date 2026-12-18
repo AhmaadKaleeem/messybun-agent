@@ -341,6 +341,29 @@ h1[tabindex="-1"]:focus { outline: 0; }
 .commits .file { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .commits .file > span { flex: 1; min-width: 0; font: 14px/1.4 var(--serif); }
 .commits .diff { width: 100%; max-height: 240px; overflow: auto; line-height: 20px; }
+/* Local Git workflow (M17). Git output and names are text, never markup. */
+.commits .save-row { flex-wrap: wrap; }
+.commits .save-row input { flex: 1 1 200px; }
+.git-where { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.git-where p { font: 600 16px/1.4 var(--serif); overflow-wrap: anywhere; min-width: 0; }
+.git-part { display: grid; gap: 8px; min-width: 0; }
+.git-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.commits .changes > .git-acts { width: 100%; }
+.git-form { width: 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.git-form > input { flex: 1 1 160px; }
+.git-form label { flex: 1 1 160px; display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted); }
+.git-form label.wide { flex-basis: 100%; }
+.commits select { width: 100%; min-height: 34px; padding: 4px 10px; background: var(--well); color: var(--text); }
+.commits select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.git-banner { display: grid; gap: 10px; min-width: 0; padding: 12px 16px; border: 1px solid var(--wait); border-radius: 10px; background: var(--well); }
+.git-banner h3 { color: var(--wait); }
+.git-banner .points { max-height: 40vh; }
+.git-said { margin: 0; max-height: 8em; overflow: auto; padding: 8px 12px; border-radius: 6px; background: var(--well); color: var(--muted); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.git-busy { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--wait); }
+@media (max-width: 480px) {
+  dialog.commits { padding: 16px; }
+  .git-banner { padding: 10px 12px; }
+}
 
 .signin .again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
