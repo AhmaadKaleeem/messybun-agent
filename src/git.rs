@@ -11,6 +11,44 @@ use tokio::time::timeout;
 
 use crate::process::{Spec, redact, start};
 
+mod branches;
+mod going_back;
+mod merge;
+mod names;
+mod stash;
+mod tags;
+mod undo;
+mod worktrees;
+
+pub use undo::reversed;
+
+/// What a write action did. `undo` is the record that `Repo::reverse` takes to undo it.
+#[derive(Debug)]
+pub struct Done {
+    pub facts: Value,
+    pub undo: Option<Value>,
+}
+
+impl Done {
+    fn new(facts: Value, undo: Value) -> Self {
+        Self {
+            facts,
+            undo: Some(undo),
+        }
+    }
+}
+
+/// Git's two status letters for a file that still needs a decision.
+const CONFLICTS: &[([u8; 2], &str)] = &[
+    (*b"UU", "both changed"),
+    (*b"AA", "both added"),
+    (*b"DD", "both deleted"),
+    (*b"DU", "deleted by us"),
+    (*b"UD", "deleted by them"),
+    (*b"AU", "added by us"),
+    (*b"UA", "added by them"),
+];
+
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 const MAX_SHOWN: usize = 200 * 1024;
 /// A project's commit hooks may run its tests.
@@ -29,6 +67,8 @@ const REDIRECTS: &[&str] = &[
 pub struct Repo {
     git: PathBuf,
     folder: PathBuf,
+    /// Folders where a worktree may never go, such as the app data folder.
+    outside: Vec<PathBuf>,
 }
 
 struct Entry {
@@ -50,17 +90,35 @@ impl Repo {
         Ok(Self {
             git: git.to_owned(),
             folder: std::fs::canonicalize(folder)?,
+            outside: Vec::new(),
         })
+    }
+
+    /// No worktree may be added inside this folder.
+    pub fn keep_out(mut self, folder: &Path) -> Self {
+        self.outside
+            .push(std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned()));
+        self
     }
 
     /// Returns the output, or what Git and the project's hooks said when it failed.
     async fn run(&self, args: &[&str]) -> io::Result<Vec<u8>> {
+        self.run_with(&["--literal-pathspecs"], args).await
+    }
+
+    /// For a command that takes no paths and that `--literal-pathspecs` breaks.
+    /// `stash push --include-untracked` leaves new files behind with it (Git 2.55).
+    async fn run_pathless(&self, args: &[&str]) -> io::Result<Vec<u8>> {
+        self.run_with(&[], args).await
+    }
+
+    async fn run_with(&self, first: &[&str], args: &[&str]) -> io::Result<Vec<u8>> {
         let folder = self.folder.to_string_lossy();
         // Git does not accept the \\?\ form that canonicalize returns on Windows.
-        let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
-        let spec = Spec::new(&self.git, folder)
+        let folder = worktrees::plain_text(&folder);
+        let spec = Spec::new(&self.git, &folder)
+            .args(first.iter().copied())
             .args([
-                "--literal-pathspecs",
                 "--no-optional-locks",
                 "-c",
                 "core.fsmonitor=false",
@@ -77,7 +135,13 @@ impl Repo {
             let mut output = Vec::new();
             let mut errors = Vec::new();
             let (read, _) = tokio::join!(
-                stdout.read_to_end(&mut output),
+                async {
+                    stdout.read_to_end(&mut output).await?;
+                    // Keep reading past the limit, or Git blocks on a full pipe and never ends.
+                    tokio::io::copy(&mut stdout.into_inner(), &mut tokio::io::sink())
+                        .await
+                        .map(drop)
+                },
                 stderr.read_to_end(&mut errors)
             );
             read?;
@@ -143,10 +207,99 @@ impl Repo {
             .is_ok()
     }
 
+    /// The full name of the current commit.
+    async fn head(&self) -> io::Result<String> {
+        Ok(self
+            .text(&["rev-parse", "--verify", "-q", "HEAD"])
+            .await
+            .map_err(|_| io::Error::other("Make a first commit before this."))?
+            .trim()
+            .to_owned())
+    }
+
+    /// The current branch, or `None` when no branch is checked out.
+    async fn current(&self) -> Option<String> {
+        let name = self.text(&["symbolic-ref", "-q", "HEAD"]).await.ok()?;
+        name.trim().strip_prefix("refs/heads/").map(str::to_owned)
+    }
+
+    /// The full name of what `name` points to, or `None` when it does not exist.
+    async fn resolve(&self, name: &str) -> Option<String> {
+        let id = self
+            .text(&["rev-parse", "--verify", "-q", "--end-of-options", name])
+            .await
+            .ok()?;
+        Some(id.trim().to_owned())
+    }
+
+    /// One of the states in M17: what the view allows depends on it.
+    pub async fn state(&self) -> io::Result<&'static str> {
+        if !self.tracked().await? {
+            return Ok("untracked");
+        }
+        let dir = self.text(&["rev-parse", "--absolute-git-dir"]).await?;
+        let dir = Path::new(dir.trim());
+        let busy = [
+            "rebase-merge",
+            "rebase-apply",
+            "CHERRY_PICK_HEAD",
+            "BISECT_LOG",
+        ];
+        Ok(if busy.iter().any(|name| dir.join(name).exists()) {
+            "other"
+        } else if dir.join("MERGE_HEAD").exists() {
+            "merging"
+        } else if dir.join("REVERT_HEAD").exists() {
+            "reverting"
+        } else if !self.has_commit().await {
+            "empty"
+        } else if self.current().await.is_none() {
+            "detached"
+        } else {
+            "ready"
+        })
+    }
+
+    /// Refuses a folder Git does not track and a state that does not allow the action.
+    async fn expect(&self, allowed: &[&str]) -> io::Result<&'static str> {
+        self.required().await?;
+        let state = self.state().await?;
+        if allowed.contains(&state) {
+            return Ok(state);
+        }
+        Err(io::Error::other(match state {
+            "empty" => "Make a first commit before this.",
+            "merging" => "Finish or stop the merge first.",
+            "reverting" => "Finish or stop the revert first.",
+            "detached" => "Switch to a branch first.",
+            "other" => {
+                "Another Git program has an operation in progress here. Finish it there first."
+            }
+            _ => "This is not possible while there is no merge or revert in progress.",
+        }))
+    }
+
+    /// The files that still need a decision, with what each side did.
+    async fn unmerged(&self) -> io::Result<Vec<Value>> {
+        Ok(self
+            .entries()
+            .await?
+            .into_iter()
+            .filter_map(|entry| {
+                let (_, kind) = CONFLICTS.iter().find(|(code, _)| *code == entry.code)?;
+                Some(json!({ "path": entry.path, "kind": kind }))
+            })
+            .collect())
+    }
+
     pub async fn status(&self) -> io::Result<Value> {
         if !self.tracked().await? {
-            return Ok(json!({ "repository": false, "branch": null, "files": [], "hooks": false }));
+            return Ok(
+                json!({ "repository": false, "branch": null, "files": [], "hooks": false, "mergeHooks": false, "state": "untracked", "head": null }),
+            );
         }
+        let state = self.state().await?;
+        let head = self.head().await.ok();
         // Fails in a detached state, which has no branch to name.
         let branch = self.text(&["symbolic-ref", "--short", "-q", "HEAD"]).await;
         let hooks = self.text(&["rev-parse", "--git-path", "hooks"]).await?;
@@ -156,6 +309,15 @@ impl Repo {
             "prepare-commit-msg",
             "commit-msg",
             "post-commit",
+        ]
+        .iter()
+        .any(|name| hooks.join(name).is_file());
+        // The view names these before Merge and Finish.
+        let merge_hooks = [
+            "pre-merge-commit",
+            "commit-msg",
+            "post-checkout",
+            "post-merge",
         ]
         .iter()
         .any(|name| hooks.join(name).is_file());
@@ -178,6 +340,9 @@ impl Repo {
             "branch": branch.ok().map(|name| name.trim().to_owned()),
             "files": files,
             "hooks": runs,
+            "mergeHooks": merge_hooks,
+            "state": state,
+            "head": head,
         }))
     }
 

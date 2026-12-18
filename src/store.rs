@@ -101,7 +101,17 @@ const MIGRATIONS: &[&str] = &[
         project TEXT NOT NULL,
         PRIMARY KEY (provider, account, project)
      );",
+    "CREATE TABLE git_actions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        time INTEGER NOT NULL,
+        record TEXT NOT NULL
+     );
+     CREATE INDEX git_actions_by_project ON git_actions(project, id);",
 ];
+
+/// Recent Git actions kept for Undo, for each project.
+const GIT_ACTIONS: i64 = 100;
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
 
@@ -686,6 +696,85 @@ impl Store {
             params![id, now()],
         ).map_err(failed)?;
         transaction.commit().map_err(failed)
+    }
+
+    /// True while a run that may change files is running in the project. Git actions wait for it.
+    pub fn writing_run(&self, project: &str) -> io::Result<bool> {
+        self.0
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM runs WHERE project = ?1 AND status = 'running' AND may_write = 1)",
+                [project],
+                |row| row.get(0),
+            )
+            .map_err(failed)
+    }
+
+    /// Keeps the Undo record of a Git action. Only the newest records of each project stay.
+    pub fn add_git_action(&self, project: &str, record: &Value) -> io::Result<i64> {
+        let transaction = self.0.unchecked_transaction().map_err(failed)?;
+        transaction
+            .execute(
+                "INSERT INTO git_actions (project, time, record) VALUES (?1, ?2, ?3)",
+                params![project, now(), record.to_string()],
+            )
+            .map_err(failed)?;
+        let id = transaction.last_insert_rowid();
+        transaction
+            .execute(
+                "DELETE FROM git_actions WHERE project = ?1 AND id NOT IN
+                 (SELECT id FROM git_actions WHERE project = ?1 ORDER BY id DESC LIMIT ?2)",
+                params![project, GIT_ACTIONS],
+            )
+            .map_err(failed)?;
+        transaction.commit().map_err(failed)?;
+        Ok(id)
+    }
+
+    /// Newest first: the id, the time and the label of each record.
+    pub fn git_actions(&self, project: &str) -> io::Result<Vec<Value>> {
+        let mut query = self
+            .0
+            .prepare(
+                "SELECT id, time, record FROM git_actions WHERE project = ?1 ORDER BY id DESC LIMIT ?2",
+            )
+            .map_err(failed)?;
+        let rows = query
+            .query_map(params![project, GIT_ACTIONS], |row| {
+                let record: Value =
+                    serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or(Value::Null);
+                Ok(json!({
+                    "id": row.get::<_, i64>(0)?,
+                    "time": row.get::<_, i64>(1)?,
+                    "label": record["label"],
+                }))
+            })
+            .map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
+    pub fn git_action(&self, project: &str, id: i64) -> io::Result<Option<Value>> {
+        let record: Option<String> = self
+            .0
+            .query_row(
+                "SELECT record FROM git_actions WHERE project = ?1 AND id = ?2",
+                params![project, id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        record
+            .map(|record| serde_json::from_str(&record).map_err(io::Error::other))
+            .transpose()
+    }
+
+    pub fn remove_git_action(&self, project: &str, id: i64) -> io::Result<bool> {
+        self.0
+            .execute(
+                "DELETE FROM git_actions WHERE project = ?1 AND id = ?2",
+                params![project, id],
+            )
+            .map(|count| count > 0)
+            .map_err(failed)
     }
 
     /// Newest first, in the shape the screen uses.
