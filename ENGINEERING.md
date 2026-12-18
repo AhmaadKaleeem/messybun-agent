@@ -33,7 +33,14 @@ Translate provider protocols at the adapter boundary. Show an unsupported capabi
 Planned, Implemented, Fixture-tested, Live-qualified, Accepted, Blocked. A fixture test is not a live test.
 
 ## Git
-Make small changes. Write commit titles as `type(scope): summary`. Never destroy uncommitted work.
+Make small changes. Never destroy uncommitted work.
+
+Commit rules:
+- Commit one finished, built and tested change at a time.
+- Write the title as `type(scope): summary`, in the imperative, with 72 characters or fewer.
+- Write the body in ASD-STE100 Simplified Technical English. Use sentences of 20 words or fewer, active voice and one word for one thing. Give the reason for the change, not a list of files.
+- Do not commit build output, local agent files or plans.
+- Run the checks before each commit. Push only when the owner asks.
 
 ## Reuse record
 THIRD_PARTY.md lists only code and assets that come from others. For each one it gives the source, the revision, the files, the license and the use. It has no stack, no dependency details and no internal design details. Before an installer ships, generate the license and notice bundle for the packaged dependencies.
