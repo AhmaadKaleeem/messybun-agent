@@ -56,7 +56,7 @@ A level belongs to one capability, never to a whole module. **No module is Accep
 | M14 | Claude Code changes files itself, off by default, checkpoint first | Live-qualified | 2026-12-15, the app's core with `--ignored` test `live_edits`. The choice on screen is fixture-tested, not tried in the built app |
 | M14 | Codex changes files in a trusted folder, asks by level | Live-qualified | 2026-12-17, `--test live_approvals`: at "asks when needed" Codex asks before a write outside the folder, at "never asks" it does not. The app asks for trust when a folder is added. Not built by decision: writes in an untrusted folder. [Note](modules/M14-provider-approvals.md) |
 | M15 | Proposed changes with Keep and Undo. Review of files an agent changed itself | Live-qualified | 2026-12-17. Claude Code and Codex changed files in a trusted folder and the review listed and undid them (`tests/live_review.rs`). In the built app with Claude Code: question, agent, panel, undo, comments after a restart, and a proposed delete and rename with Keep and Undo. Codex in the built app too. [Spec](modules/M15-review.md) |
-| M17 | Offline init, status, commit, history, differences, put a file back | Integration-tested | Use in the built app. Branches, stash, merge, tags, worktrees, revert, remotes, GitHub. [Spec](modules/M17-git.md) |
+| M17 | Offline init, status, commit, history, differences, put a file back, branches, undo and go back, revert, save aside, merge with conflict review, tags, worktrees, Recent actions with Undo | Integration-tested, checked in the built app | Remotes, push, pull and GitHub. A person click through of every screen. [Spec](modules/M17-git.md) |
 | M12 | Attachments | Not built | |
 | M18 | Terminal and file explorer | Not built | |
 

@@ -23,7 +23,7 @@ The [plan for v0.1.0](v0.1.0-plan.md) gives the gaps per module and the order.
 - Terminal and file explorer (M18).
 - Attachments (M12).
 - Account priority, groups and restrictions (M07).
-- The rest of local Git (M17), such as branches, stash, merge and remotes.
+- Remotes, push, pull and GitHub pull requests (M17 later slice). Local branches, stash, merge, tags and worktrees are built.
 - A live check of switching between two accounts (M24).
 - The installer, checked on a clean Windows computer (M30 is pulled forward).
 
