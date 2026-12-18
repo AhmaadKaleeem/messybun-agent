@@ -396,6 +396,30 @@ pub(crate) async fn git_actions(
     db.lock()?.git_actions(&project).map_err(text)
 }
 
+/// A restore point covers the whole folder, so only the newest action may use it.
+fn newest_only(newest: Option<i64>, id: i64) -> Result<(), String> {
+    if newest == Some(id) {
+        return Ok(());
+    }
+    Err("Later actions came after this one, so it cannot be undone safely. Undo the later actions first.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest_only;
+
+    #[test]
+    fn only_the_newest_action_may_use_a_restore_point() {
+        assert!(newest_only(Some(7), 7).is_ok());
+        assert!(
+            newest_only(Some(8), 7)
+                .unwrap_err()
+                .contains("Later actions")
+        );
+        assert!(newest_only(None, 7).is_err());
+    }
+}
+
 /// Undoes one Recent action. A checkpoint is saved first. The record of the undo replaces it,
 /// so undoing that runs the action again.
 #[tauri::command]
@@ -412,12 +436,7 @@ pub(crate) async fn git_reverse(app: AppHandle, project: String, id: i64) -> Res
     // A restore point covers the whole folder, so only the newest action may use it.
     if record["inverse"]["kind"] == "restore" {
         let newest = db.lock()?.git_actions(&project).map_err(text)?;
-        if newest.first().and_then(|first| first["id"].as_i64()) != Some(id) {
-            return Err(
-                "Later actions came after this one, so it cannot be undone safely. Undo the later actions first."
-                    .to_owned(),
-            );
-        }
+        newest_only(newest.first().and_then(|first| first["id"].as_i64()), id)?;
     }
     let store = checkpoints(&app, &project).await?;
     let point = store.save("Before an undo").await.map_err(text)?.id;

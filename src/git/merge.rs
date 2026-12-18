@@ -20,7 +20,14 @@ impl Repo {
         let saved = self.hide(&head).await?;
         let source = format!("refs/heads/{name}");
         if let Err(error) = self
-            .run(&["merge", "--no-edit", "--end-of-options", &source])
+            .run(&[
+                "merge",
+                "--no-edit",
+                "-m",
+                &format!("Merge branch '{name}'"),
+                "--end-of-options",
+                &source,
+            ])
             .await
         {
             if self.state().await? == "merging" {
@@ -125,6 +132,11 @@ impl Repo {
         let state = self.expect(IN_PROGRESS).await?;
         if !self.unmerged().await?.is_empty() {
             return Err(io::Error::other("Decide each file first."));
+        }
+        if state == "reverting" && self.run(&["diff", "--cached", "--quiet"]).await.is_ok() {
+            return Err(io::Error::other(
+                "Your choices leave every file as it is, so there is nothing to commit. Press Stop reverting.",
+            ));
         }
         let head = self.head().await?;
         let branch = self.current().await;

@@ -22,6 +22,18 @@ pub(super) fn plain_text(text: &str) -> String {
     text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn drops_the_extended_prefix_and_keeps_a_share_name() {
+        assert_eq!(plain_text(r"\\?\C:\work\tree"), r"C:\work\tree");
+        assert_eq!(plain_text(r"\\?\UNC\host\share\tree"), r"\\host\share\tree");
+        assert_eq!(plain_text(r"D:\plain"), r"D:\plain");
+    }
+}
+
 fn plain(path: &Path) -> String {
     plain_text(&path.to_string_lossy())
 }

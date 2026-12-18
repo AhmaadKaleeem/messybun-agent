@@ -681,7 +681,7 @@ async fn a_clean_merge_makes_a_commit_and_can_be_undone() {
     );
     assert_eq!(folder.read("b.txt"), "side\n");
     let message = git(&folder.0, &["log", "-1", "--format=%s"]);
-    assert!(message.contains("side"), "{message}");
+    assert_eq!(message.trim(), "Merge branch 'side'");
 
     repo.reverse(&merged.undo.unwrap()).await.unwrap();
     assert_eq!(head(&folder), before);
@@ -1222,6 +1222,22 @@ async fn undoing_a_revert_after_a_later_edit_can_stop_on_a_conflict() {
     assert_eq!(back.facts["state"], "reverting");
     assert!(back.undo.is_none());
     assert_eq!(repo.status().await.unwrap()["state"], "reverting");
+}
+
+#[tokio::test]
+async fn finishing_a_revert_that_changes_nothing_says_why() {
+    let folder = Folder::new("revert-empty");
+    let repo = committed(&folder).await;
+    let change = commit_file(&folder, "a.txt", "two\n");
+    commit_file(&folder, "a.txt", "three\n");
+    let reverted = repo.revert(&change).await.unwrap();
+    assert_eq!(reverted.facts["state"], "reverting");
+    repo.take("a.txt", "ours").await.unwrap();
+
+    let error = repo.finish().await.unwrap_err().to_string();
+    assert!(error.contains("nothing to commit"), "{error}");
+    assert_eq!(repo.status().await.unwrap()["state"], "reverting");
+    repo.abort().await.unwrap();
 }
 
 #[tokio::test]

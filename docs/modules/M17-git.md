@@ -9,7 +9,9 @@ Integration-tested and checked in the built app.
 - Code review found 6 more issues that are fixed. They were a save that conflicts and blocks every later action, Undo of a revert that hides a conflict, Redo of a worktree with a new branch, a Git output over 8 MB that stalled the lock, leaving a detached HEAD without a hidden ref, and a stash that saved nothing.
 - Built app, check identifier `local.messybun.check`: a merge with a conflict, Keep mine or Take theirs with its confirm row, Finish disabled until every file had a decision, then Finish. Switch, Stop merging, Undo of a finished merge, Apply a save with a conflict and its Undo, and a refused delete of a branch with a different letter case.
 - Differences from this spec. A merge or revert that stops on a conflict returns Ok with the conflict list. A save that conflicts leaves conflict markers in the files and clears the index. Undo of Keep mine or Take theirs on a deleted file uses `update-index --unresolve`. The folder rule for worktrees is set through `Repo::keep_out`.
-- Not done. A merge commit message names `refs/heads/<branch>`. The 375 px layout was read in CSS, not seen. Finish stays enabled after every revert conflict is resolved to an empty result, and Git then says there is nothing to commit. No test calls the Tauri commands directly. The write refusal is proved at store level and in the built app by reading the code.
+- Layout and keyboard, seen in the built app at 375 px wide: nothing overflows the dialog, and Tab stays inside the dialog and cycles. Text fields show focus with a blue border, not an outline.
+- Closed after the first record. The merge commit now reads `Merge branch '<name>'`. Finish on a revert that changes nothing says so and leaves Stop reverting. The UNC path rule and the newest-action rule for restore Undo each have a unit test.
+- Not done. No test calls the Tauri commands end to end. The write refusal is proved at store level and by reading the code.
 
 Release: MVP 1. [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md) gives the status.
 
