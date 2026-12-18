@@ -95,6 +95,12 @@ const MIGRATIONS: &[&str] = &[
      );",
     "ALTER TABLE runs ADD COLUMN restore TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE runs ADD COLUMN restore_end TEXT NOT NULL DEFAULT '';",
+    "CREATE TABLE account_off (
+        provider TEXT NOT NULL,
+        account TEXT NOT NULL,
+        project TEXT NOT NULL,
+        PRIMARY KEY (provider, account, project)
+     );",
 ];
 
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
@@ -642,6 +648,12 @@ impl Store {
         self.0
             .execute(
                 "DELETE FROM account_rules WHERE provider = ?1 AND account = ?2",
+                [provider, account],
+            )
+            .map_err(failed)?;
+        self.0
+            .execute(
+                "DELETE FROM account_off WHERE provider = ?1 AND account = ?2",
                 [provider, account],
             )
             .map_err(failed)?;

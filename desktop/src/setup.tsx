@@ -59,7 +59,12 @@ function Loaded({ folder, provider, account }: { folder: string; provider: "clau
   );
 }
 
-export function Setup({ folder, name, accounts }: { folder: string; name: string; accounts: { claude: string; codex: string } }) {
+type Person = { provider: "codex" | "claude"; name: string; label: string };
+
+export function Setup({ folder, name, accounts, trusted, people, off, onOff }: {
+  folder: string; name: string; accounts: { claude: string; codex: string };
+  trusted: boolean; people: Person[]; off: string[]; onOff: () => unknown;
+}) {
   const account = accounts.claude;
   const [rules, setRules] = useState<Rule[]>([]);
   const [servers, setServers] = useState<Server[]>();
@@ -78,9 +83,13 @@ export function Setup({ folder, name, accounts }: { folder: string; name: string
   }
   function open() {
     dialog.current?.showModal();
+    // A folder that is not trusted runs nothing of its own, so only the account switches show there.
+    if (!trusted) return;
     check();
     void load().catch((reason) => setError(String(reason)));
   }
+  const toggle = (person: Person, on: boolean) => void invoke("set_account_off", { provider: person.provider, account: person.name, project: folder, off: !on })
+    .then(onOff).catch((reason) => setError(String(reason)));
   async function add() {
     setBusy(true);
     setError("");
@@ -105,6 +114,22 @@ export function Setup({ folder, name, accounts }: { folder: string; name: string
         onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
         <div className="body">
           <h2 id="setup-title">Setup for {name}</h2>
+          <h3>Accounts in this folder</h3>
+          <ul className="servers">
+            {people.map((person) => {
+              const key = `${person.provider}/${person.name}`;
+              const on = !off.includes(key);
+              return (
+                <li key={key}>
+                  <label><input type="checkbox" checked={on} onChange={(event) => toggle(person, event.target.checked)} />
+                    {NAME[person.provider]}, {person.label}</label>
+                  <span className={on ? "state" : "state wait"}>{on ? "On" : "Off in this folder"}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="quiet">An account that is off does not answer in this folder. Its chats stay, and another account can carry them on.</p>
+          {trusted && <>
           <h3>Always allowed</h3>
           {rules.length === 0 && <p className="quiet">Nothing yet. Every action asks.</p>}
           {rules.map((rule) => (
@@ -142,10 +167,11 @@ export function Setup({ folder, name, accounts }: { folder: string; name: string
             <button type="button" className="btn" disabled={busy || !adding.name || !adding.url} onClick={() => void add()}>Add</button>
           </div>
           <p className="quiet">It is added for this folder. For claude.ai connectors, add them in your claude.ai settings. For a server that runs on this computer, or to remove one, use claude mcp in a terminal.</p>
-          {error && <p className="error" role="alert">{error}</p>}
           <h3>Loaded in this folder</h3>
           <Loaded folder={folder} provider="claude" account={accounts.claude} />
           <Loaded folder={folder} provider="codex" account={accounts.codex} />
+          </>}
+          {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             <button type="button" className="btn" onClick={() => dialog.current?.close()}>Close</button>
           </div>

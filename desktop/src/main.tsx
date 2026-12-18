@@ -95,19 +95,32 @@ function Workspace() {
   const latest = turns[turns.length - 1];
   const running = latest?.status === "running";
   const folder = turns[0]?.project ?? project;
+  // Accounts the person turned off in this folder, as "service/name" keys.
+  const [off, setOff] = useState<string[]>([]);
+  const refreshOff = () => invoke<{ provider: Provider; account: string }[]>("accounts_off", { project: folder })
+    .then((list) => setOff(list.map(accountKey))).catch(() => setOff([]));
+  useEffect(() => { void refreshOff(); }, [folder]);
   const stateOf = (a: Account) => states[accountKey(a)]?.state;
   const unusable = (a: Account) => stateOf(a) === "missing" || stateOf(a) === "out";
   // Unchosen: move off an account that cannot answer to the first signed-in one.
   const ready = (a: Account) => stateOf(a) === "in" || stateOf(a) === "apikey";
-  const account = accounts.find((a) => accountKey(a) === target)
+  const chosen = accounts.find((a) => accountKey(a) === target)
     ?? (unusable(accounts[0]) ? accounts.find((a) => stateOf(a) === "in" || stateOf(a) === "apikey") : undefined)
     ?? accounts[0];
+  // An account turned off in this folder never locks the chat: another one answers, the same service first.
+  const isOff = (a: Account) => off.includes(accountKey(a));
+  const usable = (a: Account) => !isOff(a) && !unusable(a);
+  const account = isOff(chosen)
+    ? accounts.find((a) => a.provider === chosen.provider && usable(a)) ?? accounts.find(usable) ?? chosen
+    : chosen;
   const scope = `${folder.trim()}|${accountKey(account)}`;
   const level = projects.find((p) => p.path === folder)?.trusted ?? 0;
   const trusted = level > 0;
   const edits = !trusted && account.provider === "claude" && editsFor === scope;
-  const accountProblem = unusable(account)
-    ? `${PROVIDER_NAME[account.provider]} is not ${stateOf(account) === "missing" ? "installed" : "signed in"}. Choose another account or see Accounts.` : "";
+  const accountProblem = isOff(account)
+    ? "Every account is turned off in this folder. Turn one on in Setup."
+    : unusable(account)
+    ?`${PROVIDER_NAME[account.provider]} is not ${stateOf(account) === "missing" ? "installed" : "signed in"}. Choose another account or see Accounts.` : "";
   const claudeModels = overviews[accountKey(account)]?.models;
   const models = account.provider === "claude" ? (claudeModels?.length ? claudeModels : CLAUDE_MODELS) : codexModels[account.name] ?? [];
   const efforts = models.find((m) => m.id === model)?.efforts ?? (account.provider === "claude" ? CLAUDE_EFFORTS : []);
@@ -612,8 +625,9 @@ function Workspace() {
           <History folder={folder} name={folderName(folder)} />
           <Commits folder={folder} name={folderName(folder)} />
           <Commands key={folder} folder={folder} name={folderName(folder)} />
-          {trusted && <Setup key={`setup ${folder}`} folder={folder} name={folderName(folder)}
-            accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }} />}
+          <Setup key={`setup ${folder}`} folder={folder} name={folderName(folder)} trusted={trusted}
+            people={people} off={off} onOff={refreshOff}
+            accounts={{ claude: account.provider === "claude" ? account.name : "default", codex: account.provider === "codex" ? account.name : "default" }} />
         </>
       )}
     </span>
@@ -783,7 +797,7 @@ function Workspace() {
                 <div className="picks">
                   <Select aria-label="Who should answer" value={accountKey(account)}
                     onChange={(event) => { setTarget(event.target.value); setModel(""); setEffort(""); }}>
-                    {accounts.map((a) => <option key={accountKey(a)} value={accountKey(a)}>{PROVIDER_NAME[a.provider]}, {nameOf(a.provider, a.name)}</option>)}
+                    {accounts.map((a) => <option key={accountKey(a)} value={accountKey(a)} disabled={isOff(a)}>{PROVIDER_NAME[a.provider]}, {nameOf(a.provider, a.name)}{isOff(a) ? ", off in this folder" : ""}</option>)}
                   </Select>
                   {starting && <span className="join">will answer with</span>}
                   <Select aria-label="Model" value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>

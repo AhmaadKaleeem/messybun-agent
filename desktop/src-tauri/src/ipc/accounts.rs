@@ -67,6 +67,28 @@ pub(crate) fn set_account_rules(
 }
 
 #[tauri::command]
+pub(crate) fn accounts_off(db: State<'_, Db>, project: String) -> Result<Vec<Value>, String> {
+    db.lock()?.accounts_off(&project).map_err(text)
+}
+
+#[tauri::command]
+pub(crate) fn set_account_off(
+    db: State<'_, Db>,
+    provider: String,
+    account: String,
+    project: String,
+    off: bool,
+) -> Result<(), String> {
+    let provider = Provider::parse(&provider).map_err(text)?;
+    if account != accounts::DEFAULT {
+        accounts::validate(&account).map_err(text)?;
+    }
+    db.lock()?
+        .set_account_off(provider.name(), &account, &project, off)
+        .map_err(text)
+}
+
+#[tauri::command]
 pub(crate) async fn account_status(
     app: AppHandle,
     provider: String,

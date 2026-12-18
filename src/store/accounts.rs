@@ -78,6 +78,41 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(failed)
     }
 
+    /// Turns one account off or on for one folder. Off keeps its chats, but refuses new runs there.
+    pub fn set_account_off(
+        &self,
+        provider: &str,
+        account: &str,
+        project: &str,
+        off: bool,
+    ) -> io::Result<()> {
+        let sql = if off {
+            "INSERT OR IGNORE INTO account_off (provider, account, project) VALUES (?1, ?2, ?3)"
+        } else {
+            "DELETE FROM account_off WHERE provider = ?1 AND account = ?2 AND project = ?3"
+        };
+        self.0
+            .execute(sql, [provider, account, project])
+            .map(|_| ())
+            .map_err(failed)
+    }
+
+    /// The accounts turned off in one folder.
+    pub fn accounts_off(&self, project: &str) -> io::Result<Vec<Value>> {
+        let mut query = self
+            .0
+            .prepare(
+                "SELECT provider, account FROM account_off WHERE project = ?1 ORDER BY provider, account",
+            )
+            .map_err(failed)?;
+        let rows = query
+            .query_map([project], |row| {
+                Ok(json!({"provider": row.get::<_, String>(0)?, "account": row.get::<_, String>(1)?}))
+            })
+            .map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
     /// Refuses a run the account is not allowed to make. An empty `model` is the provider's own
     /// default, so only a named model is checked.
     pub fn check_allowed(
@@ -87,6 +122,19 @@ impl Store {
         project: &str,
         model: &str,
     ) -> io::Result<()> {
+        let off: bool = self
+            .0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM account_off WHERE provider = ?1 AND account = ?2 AND project = ?3)",
+                [provider, account, project],
+                |row| row.get(0),
+            )
+            .map_err(failed)?;
+        if off {
+            return Err(io::Error::other(format!(
+                "The account {account} is turned off in this folder. Turn it on in the Setup tab."
+            )));
+        }
         let rules = self.account_rules(provider, account)?;
         if !rules.projects.is_empty() && !rules.projects.iter().any(|path| path == project) {
             return Err(io::Error::other(format!(

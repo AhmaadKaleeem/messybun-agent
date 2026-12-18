@@ -447,6 +447,57 @@ fn removing_an_account_drops_its_rules() {
         rules(0, "", &[], &[])
     );
 }
+#[test]
+fn an_account_can_be_turned_off_for_one_folder_and_on_again() {
+    let path = database("account-off");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .set_account_off("claude", "work", "C:\\work", true)
+            .unwrap();
+        let refused = store
+            .check_allowed("claude", "work", "C:\\work", "")
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("turned off in this folder"),
+            "{refused}"
+        );
+        // Other folders and other accounts are not touched.
+        store
+            .check_allowed("claude", "work", "C:\\home", "")
+            .unwrap();
+        store
+            .check_allowed("claude", "default", "C:\\work", "")
+            .unwrap();
+    }
+    // The switch survives a restart.
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.accounts_off("C:\\work").unwrap(),
+        vec![json!({"provider": "claude", "account": "work"})]
+    );
+    assert!(store.accounts_off("C:\\home").unwrap().is_empty());
+    store
+        .set_account_off("claude", "work", "C:\\work", false)
+        .unwrap();
+    store
+        .check_allowed("claude", "work", "C:\\work", "")
+        .unwrap();
+    assert!(store.accounts_off("C:\\work").unwrap().is_empty());
+}
+
+#[test]
+fn removing_an_account_also_turns_it_on_again_in_every_folder() {
+    let store = Store::open(&database("account-off-remove")).unwrap();
+    store
+        .set_account_off("codex", "work", "C:\\work", true)
+        .unwrap();
+    store.forget_account("codex", "work").unwrap();
+    store
+        .check_allowed("codex", "work", "C:\\work", "")
+        .unwrap();
+}
+
 
 #[test]
 fn the_restore_point_of_a_run_survives_a_restart() {

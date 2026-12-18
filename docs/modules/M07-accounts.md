@@ -27,6 +27,20 @@ Each account can have an order number, a group name, a list of folders and a lis
 
 A group is a label for now. Nothing uses it yet.
 
+## Turn an account off in one folder (2026-12-18)
+The Setup tab of a folder lists every account with an On or Off switch. Setup opens in every folder, trusted or not. Only the switches show in a folder that is not trusted.
+
+- Off refuses a new run by that account in that folder. The message says the account is turned off and where to turn it on. Other folders and other accounts do not change.
+- The choice is saved in the table `account_off` and stays after a restart. Turning the account On deletes the row.
+- A chat is never locked. When the account of a chat is off, the picker moves to an account that is On, the same service first. The picker shows the off account as disabled with "off in this folder".
+- When every account is off, the screen says so and points to Setup.
+- Removing an account turns it On again in every folder.
+- A folder switch is independent of the folder list under "Order and limits". Both must allow the account.
+
+Tests: `tests/store.rs` covers off, on, other folder, other account, restart and account removal. Built app, 2026-12-18: Setup opened in a folder that was not trusted, Claude Code switched Off, the picker disabled it and moved to Codex, the switch stayed after a restart, and On restored it.
+
+Not checked: a real run refused by the store while the picker was bypassed. The store test covers that refusal.
+
 Evidence: `tests/store.rs` covers saving across a restart, both refusals, the open default and removal. In the built app the limits saved from the screen and a run with a model outside the limit was refused.
 
 ## Selection

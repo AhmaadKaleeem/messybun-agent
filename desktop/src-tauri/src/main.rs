@@ -178,6 +178,8 @@ fn main() {
             ipc::accounts::remove_account,
             ipc::accounts::account_rules,
             ipc::accounts::set_account_rules,
+            ipc::accounts::accounts_off,
+            ipc::accounts::set_account_off,
             ipc::checkpoints::list_checkpoints,
             ipc::checkpoints::save_checkpoint,
             ipc::checkpoints::compare_checkpoint,
